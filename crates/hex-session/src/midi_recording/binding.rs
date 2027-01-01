@@ -267,9 +267,8 @@ impl MidiTakeBinding {
     /// `SessionClockAnchor`. Overdubs via canonical same-pitch overwrite,
     /// closes held notes cleanly at the finite pass end (`effective_end` for
     /// linear clips or `loop_end` for one pass of a looping clip), and refuses
-    /// unsupported states (enabled Arrangement loop, inactive clip, exhausted
-    /// one-shot, play-start past loop end) rather than reusing Arrangement
-    /// frame coordinates.
+    /// inactive clips, exhausted passes and repeated tempo changes that
+    /// cannot be represented by the project's single performance map.
     pub fn capture_session_clip_with_grid(
         project: &Project,
         track: TrackId,
@@ -313,17 +312,15 @@ impl MidiTakeBinding {
             .instrument()
             .filter(|device| !device.bypassed())
             .ok_or("midi recording requires an enabled instrument")?;
-        if project.loop_region().is_some_and(|region| region.enabled()) {
-            return Err("console midi recording requires arrangement loop to be off");
-        }
-        let session_clip = project
+        require_console_clock(project)?;
+        let (session_clip, scene) = project
             .session_cells()
             .iter()
             .find_map(|cell| {
                 (cell.track() == track).then_some(cell.content()).and_then(
                     |content| match content {
                         hex_project::SessionCellContent::Midi(item) if item.id() == clip => {
-                            Some(item)
+                            Some((item, cell.scene()))
                         }
                         _ => None,
                     },
@@ -441,6 +438,7 @@ impl MidiTakeBinding {
             input_grid,
             target: MidiTakeTarget::ExistingSession {
                 clip,
+                scene,
                 source: session_clip.source_identity(),
                 origin,
                 clock_anchor,
@@ -476,11 +474,7 @@ impl MidiTakeBinding {
             .ok_or("midi recording requires an enabled instrument")?;
         require_empty_cell(project, track, scene)?;
         let tempo = project.tempo_map();
-        // A loop repeats its tempo changes on the performance clock, which the
-        // project's tempo map alone cannot describe.
-        if tempo.points().len() > 1 && project.loop_region().is_some_and(|r| r.enabled()) {
-            return Err("turn the arrangement loop off to record with tempo changes");
-        }
+        require_console_clock(project)?;
         let now = anchored_frame_to_beat(tempo, clock_anchor, performance_frame)?;
         // Start on the beat line, so the loop keeps its place in the bar. The
         // clock may not reach back that far right after a tempo change.
@@ -500,6 +494,7 @@ impl MidiTakeBinding {
             input_grid,
             target: MidiTakeTarget::NewSession {
                 scene,
+                cuts: Vec::new(),
                 scheduled_end: None,
                 clock_anchor,
                 start,
@@ -507,20 +502,96 @@ impl MidiTakeBinding {
         })
     }
 
-    /// Allocate the callback-owned index from the same clock and grid as
-    /// the editor. The actual start beat is confirmed later by the device.
+    /// Unquantized source frames and the exclusive edge of the clip display.
+    /// Use the same beat anchors as the edit. A held key ends at its attack
+    /// pass's edge, while a new onset on that frame belongs to the next pass.
+    pub fn overdub_preview(&self, first: u64, last: u64) -> Option<(std::ops::Range<u64>, u64)> {
+        let MidiTakeTarget::ExistingSession {
+            clock_anchor,
+            loop_start,
+            loop_end,
+            anchor_perf_beat,
+            anchor_source_beat,
+            pass_end_perf_beat,
+            looping: true,
+            overdub: true,
+            ..
+        } = &self.target
+        else {
+            return None;
+        };
+        let beat = |frame| {
+            anchored_frame_to_beat(&self.tempo, *clock_anchor, frame)
+                .ok()
+                .map(BeatTime::raw)
+        };
+        let at = beat(first)?;
+        let (origin, source) = if first < self.end_frame {
+            (anchor_perf_beat.raw(), anchor_source_beat.raw())
+        } else {
+            let width = loop_end.raw().checked_sub(loop_start.raw())?;
+            let elapsed = at.saturating_sub(pass_end_perf_beat.raw());
+            let mut start = pass_end_perf_beat
+                .raw()
+                .checked_add(elapsed.checked_div(width)? * width)?;
+            // A rounded frame can land just before its exact beat.
+            if let Some(next) = start.checked_add(width)
+                && anchored_beat_to_frame(&self.tempo, *clock_anchor, BeatTime::from_raw(next))
+                    .is_ok_and(|edge| first >= edge)
+            {
+                start = next;
+            }
+            (start, loop_start.raw())
+        };
+        let frame = |pos| self.tempo.beat_to_frame(BeatTime::from_raw(pos)).ok();
+        let limit = frame(loop_end.raw())?;
+        let start =
+            frame(source.checked_add(at.saturating_sub(origin))?)?.min(limit.saturating_sub(1));
+        let end = frame(
+            source
+                .checked_add(beat(last)?.saturating_sub(origin))?
+                .min(loop_end.raw()),
+        )?;
+        Some((start..end.max(start.saturating_add(1)).min(limit), limit))
+    }
+
+    /// Reserve live playback on the same clock and frozen input grid as
+    /// the editor. Only an empty cell or a looping overdub can use this.
     pub fn prepare_console_replay(
         &self,
     ) -> Result<hex_engine::midi_capture::replay::Replay, &'static str> {
-        let MidiTakeTarget::NewSession { clock_anchor, .. } = &self.target else {
-            return Err("midi take does not target an empty console cell");
+        use hex_engine::midi_capture::replay::{MAX_PASSES, OverdubLoop, Replay};
+        let (anchor, span) = match &self.target {
+            MidiTakeTarget::NewSession { clock_anchor, .. } => (*clock_anchor, None),
+            MidiTakeTarget::ExistingSession {
+                clock_anchor,
+                loop_start,
+                loop_end,
+                anchor_perf_beat,
+                anchor_source_beat,
+                looping: true,
+                overdub: true,
+                ..
+            } => (
+                *clock_anchor,
+                Some(OverdubLoop {
+                    performance: *anchor_perf_beat,
+                    source: *anchor_source_beat,
+                    loop_start: *loop_start,
+                    loop_end: *loop_end,
+                    passes: MAX_PASSES,
+                }),
+            ),
+            _ => return Err("midi take does not target a recordable console loop"),
         };
-        hex_engine::midi_capture::replay::Replay::prepare(
-            self.tempo.clone(),
-            *clock_anchor,
-            self.input_grid.clone(),
-        )
-        .map_err(|_| "could not reserve console midi events")
+        let replay = Replay::prepare(self.tempo.clone(), anchor, self.input_grid.clone())
+            .map_err(|_| "could not reserve console midi events")?;
+        match span {
+            Some(span) => replay
+                .with_overdub(span)
+                .map_err(|_| "could not prepare console overdub passes"),
+            None => Ok(replay),
+        }
     }
 
     /// Replace the provisional input binding with the exact half-open
@@ -529,13 +600,15 @@ impl MidiTakeBinding {
         let MidiTakeTarget::NewSession {
             start,
             scheduled_end,
+            cuts,
             clock_anchor,
             ..
         } = &mut self.target
         else {
             return Err("midi take does not target an empty console cell");
         };
-        if scheduled_end.is_some()
+        if !cuts.is_empty()
+            || scheduled_end.is_some()
             || frame < self.first_frame
             || frame >= self.end_frame
             || anchored_beat_to_frame(&self.tempo, *clock_anchor, beat)?.abs_diff(frame) > 1
@@ -547,28 +620,115 @@ impl MidiTakeBinding {
         Ok(())
     }
 
+    /// Advance to a scene on the original input track after a confirmed cut.
+    /// Keep the original clock and first frame for the continuous input stream.
+    pub fn advance_session_cell(
+        &mut self,
+        scene: SceneId,
+        frame: u64,
+        beat: BeatTime,
+    ) -> Result<(), &'static str> {
+        self.append_cut(ConsoleMidiCut {
+            track: self.track,
+            instrument: self.instrument,
+            scene,
+            frame,
+            beat,
+        })
+    }
+
+    /// Keep the input clock pinned while recording the next confirmed interval
+    /// onto another armed instrument. Verify its identity again at commit.
+    pub fn advance_session_destination(
+        &mut self,
+        project: &Project,
+        track: TrackId,
+        scene: SceneId,
+        frame: u64,
+        beat: BeatTime,
+    ) -> Result<(), &'static str> {
+        require_empty_cell(project, track, scene)?;
+        let instrument = project
+            .track(track)
+            .and_then(|t| t.instrument())
+            .filter(|device| !device.bypassed())
+            .ok_or("choose a track with an active instrument")?
+            .id();
+        self.append_cut(ConsoleMidiCut {
+            track,
+            instrument,
+            scene,
+            frame,
+            beat,
+        })
+    }
+
+    fn append_cut(&mut self, cut: ConsoleMidiCut) -> Result<(), &'static str> {
+        let ConsoleMidiCut {
+            track,
+            scene,
+            frame,
+            beat,
+            ..
+        } = cut;
+        let MidiTakeTarget::NewSession {
+            scene: first,
+            start,
+            cuts,
+            scheduled_end,
+            clock_anchor,
+        } = &mut self.target
+        else {
+            return Err("midi take does not target an empty console cell");
+        };
+        let (previous_frame, previous_beat) = cuts
+            .last()
+            .map_or((self.first_frame, *start), |cut| (cut.frame, cut.beat));
+        if frame <= previous_frame
+            || beat <= previous_beat
+            || scheduled_end.is_some_and(|end| beat >= end)
+            || anchored_beat_to_frame(&self.tempo, *clock_anchor, beat)? != frame
+        {
+            return Err("console recording cut does not match the performance clock");
+        }
+        if cuts.len() >= hex_project::MAX_SCENES - 1
+            || (self.track, *first) == (track, scene)
+            || cuts.iter().any(|c| (c.track, c.scene) == (track, scene))
+        {
+            return Err("console recording destination already reserved");
+        }
+        cuts.try_reserve(1)
+            .map_err(|_| "could not reserve another midi cell")?;
+        cuts.push(cut);
+        Ok(())
+    }
+
     /// Preserve the callback's exact global launch position, including triplets.
     /// The capture binding itself stays open until the delivery is confirmed.
     pub fn set_session_end(&mut self, end: BeatTime) -> Result<(), &'static str> {
         let MidiTakeTarget::NewSession {
             start,
+            cuts,
             scheduled_end,
             ..
         } = &mut self.target
         else {
             return Err("midi take does not target an empty console cell");
         };
-        if end <= *start {
+        if end <= cuts.last().map_or(*start, |cut| cut.beat) {
             return Err("recorded clip must have positive length");
         }
         *scheduled_end = Some(end);
         Ok(())
     }
 
-    /// The Console cell a new clip is recorded into.
+    /// The current Console cell, including the last confirmed switch.
     pub fn new_session_cell(&self) -> Option<(TrackId, SceneId)> {
         match &self.target {
-            MidiTakeTarget::NewSession { scene, .. } => Some((self.track, *scene)),
+            MidiTakeTarget::NewSession { scene, cuts, .. } => Some(
+                cuts.last()
+                    .map_or((self.track, *scene), |cut| (cut.track, cut.scene)),
+            ),
             _ => None,
         }
     }
@@ -581,6 +741,9 @@ impl MidiTakeBinding {
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         performance_frame: u64,
     ) -> Result<Self, &'static str> {
+        if matches!(&self.target, MidiTakeTarget::NewSession { cuts, .. } if !cuts.is_empty()) {
+            return Err("cannot repunch a run of recorded cells");
+        }
         let (track, scene) = self
             .new_session_cell()
             .ok_or("midi take does not target an empty console cell")?;
@@ -649,6 +812,15 @@ impl MidiTakeBinding {
         self.loop_region
             .map(|region| (region.start(), region.end()))
     }
+    /// Only the enabled flag of a saved region may change during capture.
+    /// A finite Console pass has its own unwrapped performance window.
+    pub fn permits_loop_toggle(&self) -> bool {
+        match self.target {
+            MidiTakeTarget::ExistingSession { .. } => self.tempo.points().len() == 1,
+            _ => self.is_open_ended() && self.loop_bounds().is_some(),
+        }
+    }
+
     pub fn is_open_ended(&self) -> bool {
         matches!(
             self.target,
@@ -668,10 +840,9 @@ impl MidiTakeBinding {
             || project.sample_rate() != self.sample_rate
             || project.tempo_map() != &self.tempo
             || match self.target {
-                MidiTakeTarget::ExistingSession { .. } => {
-                    project.loop_region().is_some_and(|region| region.enabled())
+                MidiTakeTarget::ExistingSession { .. } | MidiTakeTarget::NewSession { .. } => {
+                    require_console_clock(project).is_err()
                 }
-                MidiTakeTarget::NewSession { .. } => false,
                 // Open-ended track takes follow transport on/off changes.
                 // A fixed clip pass keeps its exact original timing contract.
                 _ if self.is_open_ended() => {
@@ -719,6 +890,7 @@ impl MidiTakeBinding {
             }
             MidiTakeTarget::ExistingSession {
                 clip: clip_id,
+                scene,
                 source,
                 source_start,
                 playback_offset,
@@ -732,7 +904,7 @@ impl MidiTakeBinding {
                     .session_cells()
                     .iter()
                     .find_map(|cell| {
-                        (cell.track() == self.track)
+                        (cell.track() == self.track && cell.scene() == *scene)
                             .then_some(cell.content())
                             .and_then(|content| match content {
                                 hex_project::SessionCellContent::Midi(item)
@@ -758,11 +930,32 @@ impl MidiTakeBinding {
                     );
                 }
             }
-            MidiTakeTarget::NewSession { scene, .. } => {
+            MidiTakeTarget::NewSession { scene, cuts, .. } => {
                 require_empty_cell(project, self.track, *scene)?;
+                for cut in cuts {
+                    if project
+                        .track(cut.track)
+                        .and_then(|t| t.instrument())
+                        .is_none_or(|d| d.bypassed() || d.id() != cut.instrument)
+                    {
+                        return Err("a recorded instrument changed before the take could be saved");
+                    }
+                    require_empty_cell(project, cut.track, cut.scene)?;
+                }
             }
             MidiTakeTarget::AutoCreateClip { .. } => {}
         }
+        Ok(())
+    }
+}
+
+// A loop repeats tempo changes on the performance clock. The project
+// tempo map alone cannot describe that periodic conversion.
+fn require_console_clock(project: &Project) -> Result<(), &'static str> {
+    if project.tempo_map().points().len() > 1 && project.loop_region().is_some_and(|r| r.enabled())
+    {
+        Err("turn the arrangement loop off to record with tempo changes")
+    } else {
         Ok(())
     }
 }

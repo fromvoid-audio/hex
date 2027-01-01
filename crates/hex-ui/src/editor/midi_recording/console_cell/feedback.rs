@@ -140,12 +140,32 @@ impl EditorView {
                 notice: None,
             });
         }
-        if let Some((track, scene)) = self.active_recording_cell() {
+        for (track, scene) in self
+            .active_recording_cell()
+            .into_iter()
+            .chain(self.scene_followers())
+        {
             new.push(CellFeedback {
                 generation: self.project_generation,
                 track,
                 scene,
                 cue: self.cell_cue(None),
+                notice: None,
+            });
+        }
+        let queued = self.midi_editor.recorder.next_cell.as_ref().or(self
+            .recording
+            .audio
+            .next_cell
+            .as_ref());
+        if let Some(((track, scene), cut)) = queued
+            && cut.pending()
+        {
+            new.push(CellFeedback {
+                generation: self.project_generation,
+                track: *track,
+                scene: *scene,
+                cue: Cue::Queued,
                 notice: None,
             });
         }

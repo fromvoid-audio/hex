@@ -75,7 +75,7 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     // Clip launched at performance beat 2 (frame 8_000 at 120 BPM, 8 kHz -> 4_000 frames/beat).
     let origin = hex_engine::SessionMidiOrigin::launch(beat(2));
     let anchor = None;
-    // Arrangement loop enabled must refuse Console capture.
+    // The enabled Arrangement loop must not shorten a performance pass.
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
@@ -83,16 +83,33 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
             enabled: true,
         }))
         .unwrap();
-    assert!(
+    let wrapped =
+        MidiTakeBinding::capture_session_clip(editor.project(), track, clip, origin, anchor, 8_000)
+            .unwrap();
+    assert_eq!(
+        (wrapped.first_frame(), wrapped.end_frame()),
+        (8_000, 24_000)
+    );
+    assert_eq!(wrapped.loop_region(), None);
+    assert!(wrapped.permits_loop_toggle());
+    let mut changing = Editor::new(editor.project().clone(), 4).unwrap();
+    changing
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: beat(1),
+            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+        }))
+        .unwrap();
+    assert_eq!(
         MidiTakeBinding::capture_session_clip(
-            editor.project(),
+            changing.project(),
             track,
             clip,
             origin,
             anchor,
-            8_000,
+            8_000
         )
-        .is_err()
+        .err(),
+        Some("turn the arrangement loop off to record with tempo changes"),
     );
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
@@ -101,6 +118,34 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
             enabled: false,
         }))
         .unwrap();
+
+    // Turn the saved loop off, then finish the original pass. A note
+    // spanning the old wrap at 16,000 stays one gate on the clip.
+    let mut check = Editor::new(editor.project().clone(), 4).unwrap();
+    let command = finish_take(
+        check.project(),
+        &wrapped,
+        &[RecordedMidiNote {
+            start_frame: 12_000,
+            end_frame: 20_000,
+            pitch: 68,
+            channel: 0,
+            velocity: 100,
+        }],
+        24_000,
+    )
+    .unwrap()
+    .unwrap();
+    check.execute(command).unwrap();
+    let note = check
+        .project()
+        .midi_source(clip)
+        .unwrap()
+        .notes()
+        .iter()
+        .find(|n| n.pitch() == 68)
+        .unwrap();
+    assert_eq!((note.start(), note.duration()), (beat(1), beat(2)));
 
     // Expression must not change the Console overwrite policy.
     for overdub in [true, false] {

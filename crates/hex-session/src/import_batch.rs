@@ -3,8 +3,8 @@ use crate::{PreparedImport, ResidentAsset, Session, SessionError};
 use hex_project::{Command, Created, ExistingAudioPlacement, MAX_ASSETS, Project, TrackId};
 use std::sync::Arc;
 pub(crate) mod console;
-pub use console::ConsoleDestination;
-pub(crate) use console::{ResolvedCell, normalize as normalize_imports};
+pub use console::{ConsoleDestination, ConsoleRecording};
+pub(crate) use console::{ResolvedCell, execute_import, normalize as normalize_imports};
 
 /// Immutable import intent captured before decode. Ordinary and Console callers
 /// retain Off; overwrite preserves the existing destination-specific placement law.
@@ -170,6 +170,7 @@ pub(crate) fn prepare_asset_free(
 
 /// Complete inputs for [`Session::import_prepared_batch_with`].
 pub(crate) struct PreparedBatchImport<'a> {
+    pub(crate) recording: Option<&'a ConsoleRecording>,
     pub(crate) prepared: Vec<PreparedImport>,
     pub(crate) destination: AudioBatchDestination,
     pub(crate) expected_project: &'a Project,
@@ -219,6 +220,7 @@ impl Session {
             self.project(),
             destination,
             1,
+            None,
             &track_name,
             new_track_gain,
             auto_color_group_tracks,
@@ -333,6 +335,7 @@ impl Session {
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
         self.import_prepared_batch_with(
             PreparedBatchImport {
+                recording: None,
                 prepared,
                 destination,
                 expected_project,
@@ -356,6 +359,7 @@ impl Session {
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
         let PreparedBatchImport {
+            recording,
             prepared,
             destination,
             expected_project,
@@ -376,9 +380,8 @@ impl Session {
             ));
         }
         match destination {
-            AudioBatchDestination::Console(target) => {
-                console::validate(self.project(), target, count)?
-            }
+            // The common prefix below validates both drops and recorded scenes.
+            AudioBatchDestination::Console(_) => {}
             AudioBatchDestination::Track { track, .. } => {
                 self.project()
                     .track(track)
@@ -409,6 +412,7 @@ impl Session {
             self.project(),
             destination,
             count,
+            recording,
             &track_name,
             options.new_track_gain,
             options.auto_color_group_tracks,
@@ -441,7 +445,9 @@ impl Session {
             }
             let frames = u64::try_from(member.waveform.source_frames())
                 .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
-            if let Some(asset) = self.reusable_import_asset(&member) {
+            if recording.is_none()
+                && let Some(asset) = self.reusable_import_asset(&member)
+            {
                 // An unchanged resident file adds no asset, PCM or waveform.
                 let placement = match destination {
                     AudioBatchDestination::Console(_) => {
@@ -523,8 +529,8 @@ impl Session {
                 .ok_or(SessionError::Invalid("timeline end overflow"))?;
             commands.push(match destination {
                 AudioBatchDestination::Console(_) => {
-                    let cell = console_cell
-                        .ok_or(SessionError::Invalid("console import target missing"))?;
+                    let cell =
+                        crate::import_batch::console::member(console_cell, recording, index)?;
                     Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                         track: cell.track,
                         scene: cell.scene,
@@ -609,15 +615,19 @@ impl Session {
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
         let wake = &self.wake_signal;
-        let (_, (created, revision)) = self.editor.execute_grouped_audio_imports_prepared(
+        let (created, revision) = crate::import_batch::execute_import(
+            &mut self.editor,
             commands,
-            options.warp,
-            options.new_track_gain,
-            options.history_group,
-            options.recording_offset,
+            options,
+            recording,
             |candidate, results| {
-                let created =
-                    console::normalize(candidate, results, console_cell, residents.len())?;
+                let created = console::batch_results(
+                    candidate,
+                    results,
+                    console_cell,
+                    residents.len(),
+                    recording,
+                )?;
                 for (result, resident) in created.iter().zip(&residents) {
                     let Created::Imported { asset, .. } = result else {
                         return Err(SessionError::Invalid(

@@ -15,6 +15,11 @@ use std::{
     },
 };
 
+mod overdub;
+pub use overdub::{MAX_PASSES, OverdubLoop};
+/// The exact saved clip and launch whose source a recording may update.
+pub type OverdubTarget = (hex_project::ClipId, crate::SessionMidiOrigin);
+
 /// Upper bound for concurrent replay gates. The active instrument can have
 /// a lower capacity, and physical keys also use native instrument voices.
 pub const MAX_REPLAY_VOICES: usize = crate::live_keyboard_runtime::VOICES;
@@ -55,8 +60,10 @@ struct Note {
 /// One recording. The input grid and clock are captured at preparation and
 /// cannot be affected by an edit between the last note and the first repeat.
 pub struct Replay {
+    overdub: Option<overdub::Index>,
     pressure: VoicePressure,
     tempo: TempoMap,
+    minimum_gate: u64,
     anchor: Option<SessionClockAnchor>,
     grid: ResolvedInputGrid,
     notes: Vec<Note>,
@@ -87,6 +94,7 @@ pub struct Window<'a> {
     start: u64,
     last: u64,
     end: u64,
+    edge: u64,
 }
 
 /// A single, immutable scheduling decision borrowed by a render attempt.
@@ -103,11 +111,7 @@ pub struct Scheduled<'a> {
 
 impl<'a> Scheduled<'a> {
     pub fn window(self) -> Result<Window<'a>, Invalid> {
-        self.replay.window(
-            BeatTime::from_raw(self.start_beat),
-            BeatTime::from_raw(self.launch_beat),
-            self.launch_frame,
-        )
+        self.window_at(self.launch_frame)
     }
 }
 
@@ -143,7 +147,9 @@ impl Replay {
             }; MAX_NOTE_EXPRESSION_POINTS],
         );
         Ok(Self {
+            overdub: None,
             pressure: VoicePressure::default(),
+            minimum_gate: crate::midi_template::minimum_recorded_gate(&tempo)?,
             tempo,
             anchor,
             grid,
@@ -216,21 +222,20 @@ impl Replay {
                 if self.notes.len() == MAX_GATES || self.held.len() == MAX_HELD {
                     return Err(CAPACITY);
                 }
-                let snapped = self
-                    .grid
-                    .snap_beat(&self.tempo, BeatTime::from_raw(raw))
-                    .map_err(|_| CLOCK)?
-                    .raw();
-                if self.notes.last().is_some_and(|note| note.snapped > snapped) {
-                    return Err(CLOCK);
-                }
-                self.held.push(Held {
-                    source,
-                    occurrence: occurrence_id,
-                    index: self.notes.len(),
-                    clamped,
-                });
-                self.notes.push(Note {
+                let (raw, snapped) = if let Some(index) = &self.overdub {
+                    index.onset(self, frame, raw)?
+                } else {
+                    let snapped = self
+                        .grid
+                        .snap_beat(&self.tempo, BeatTime::from_raw(raw))
+                        .map_err(|_| CLOCK)?
+                        .raw();
+                    if self.notes.last().is_some_and(|note| note.snapped > snapped) {
+                        return Err(CLOCK);
+                    }
+                    (raw, snapped)
+                };
+                let note = Note {
                     frame,
                     raw,
                     snapped,
@@ -239,7 +244,21 @@ impl Replay {
                     velocity,
                     channel,
                     point_count: 0,
+                };
+                if let Some(layers) = &self.overdub {
+                    let (end, edge) = layers.projection(self, &note, None)?;
+                    if let Some(index) = &mut self.overdub {
+                        index.insert(&self.notes, snapped);
+                        index.coverage.append(pitch, snapped, end, edge);
+                    }
+                }
+                self.held.push(Held {
+                    source,
+                    occurrence: occurrence_id,
+                    index: self.notes.len(),
+                    clamped,
                 });
+                self.notes.push(note);
             }
             MidiCaptureEvent::Off => {
                 // Off for a pre-held or already released voice is not an edit.
@@ -251,7 +270,19 @@ impl Replay {
                     } else {
                         raw
                     };
-                    self.notes[gate.index].duration = Some(end.checked_sub(note.raw).ok_or(CLOCK)?);
+                    let end = if self.overdub.is_some() {
+                        end.max(note.raw)
+                    } else {
+                        end
+                    };
+                    let duration = Some(end.checked_sub(note.raw).ok_or(CLOCK)?);
+                    if let Some(layers) = &self.overdub {
+                        let (end, _) = layers.projection(self, note, duration)?;
+                        if let Some(index) = &mut self.overdub {
+                            index.coverage.close(note.pitch, gate.index, end);
+                        }
+                    }
+                    self.notes[gate.index].duration = duration;
                     self.held.swap_remove(i);
                 }
             }
@@ -262,7 +293,13 @@ impl Replay {
                     ));
                 }
                 if let Some(i) = held {
-                    self.expression(self.held[i].index, raw, event)?;
+                    let index = self.held[i].index;
+                    let raw = if self.overdub.is_some() {
+                        raw.max(self.notes[index].raw)
+                    } else {
+                        raw
+                    };
+                    self.expression(index, raw, event)?;
                 }
             }
         }
@@ -326,12 +363,17 @@ impl Replay {
         end_frame: u64,
     ) -> Result<Window<'_>, Invalid> {
         let first = self.frame(start.raw())?;
-        if end <= start || self.frame(end.raw())? != end_frame || first >= end_frame {
+        if self.overdub.is_some()
+            || end <= start
+            || self.frame(end.raw())? != end_frame
+            || first >= end_frame
+        {
             return Err(CLOCK);
         }
         let last = self
             .beat(end_frame.checked_sub(1).ok_or(CLOCK)?)?
-            .clamp(start.raw(), end.raw() - 1);
+            .min(end.raw().saturating_sub(self.minimum_gate))
+            .max(start.raw());
         // Filter by compensated input time before snapping. A held key
         // belongs only to its attack cell, even across a rounded grid edge.
         // Leave indices absolute so active voices keep their identities.
@@ -352,14 +394,30 @@ impl Replay {
             start: start.raw(),
             last,
             end: end.raw(),
+            edge: end_frame,
         })
     }
 }
+
+/// Include the confirmed start among input grid landmarks, even if a
+/// shorter launch interval places it between two grid lines. Keep the
+/// later landmark on a tie. With input quantization off, raw equals snapped.
+pub fn cell_onset(raw: u64, snapped: u64, start: u64, latest: u64) -> u64 {
+    if raw.saturating_sub(start) < raw.abs_diff(snapped) {
+        start
+    } else {
+        snapped.min(latest).max(start)
+    }
+}
+
 impl<'a> Window<'a> {
     fn onset(&self, note: &Note) -> u64 {
-        note.snapped.clamp(self.start, self.last) - self.start
+        cell_onset(note.raw, note.snapped, self.start, self.last) - self.start
     }
     pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
+        if let Some(layers) = &self.replay.overdub {
+            return layers.gate(self.replay, index, self.edge, &mut 0);
+        }
         if !(self.first_gate..self.past_last_gate).contains(&index) {
             return None;
         }
@@ -372,24 +430,51 @@ impl<'a> Window<'a> {
         let raw = note
             .duration
             .unwrap_or_else(|| self.end.saturating_sub(note.raw));
-        let mut end = end.min(start.saturating_add(raw.min(self.end - note.raw)));
+        // The loop can start at any tempo or sub-frame phase, even when
+        // the input used the final sample of this cell.
+        let duration = raw.min(self.end - note.raw).max(self.replay.minimum_gate);
+        let end = end.min(start.saturating_add(duration));
+        self.replay.gate_span(index, start, end)
+    }
+
+    /// Half-open beat lookup costs two binary searches plus the matching gates.
+    /// Repeating a query has no effect on future reads or live keyboard input.
+    pub fn attacks(self, range: Range<u64>) -> impl Iterator<Item = Gate<'a>> {
+        let ordered = self.replay.overdub.as_ref().map(|o| o.order.as_slice());
+        let index = move |n: usize| ordered.map_or(n, |ids| usize::from(ids[n]));
+        let find = |at| match ordered {
+            Some(ids) => ids.partition_point(|&id| {
+                self.replay.notes[usize::from(id)]
+                    .snapped
+                    .clamp(self.start, self.last)
+                    - self.start
+                    < at
+            }),
+            None => {
+                self.first_gate
+                    + self.replay.notes[self.first_gate..self.past_last_gate]
+                        .partition_point(|note| self.onset(note) < at)
+            }
+        };
+        let mut shadows = [0u16; 128];
+        (find(range.start)..find(range.end)).filter_map(move |n| {
+            let id = index(n);
+            if let Some(layers) = &self.replay.overdub {
+                let key = usize::from(self.replay.notes[id].pitch);
+                layers.gate(self.replay, id, self.edge, &mut shadows[key])
+            } else {
+                self.gate(id)
+            }
+        })
+    }
+}
+impl Replay {
+    fn gate_span(&self, index: usize, start: u64, end: u64) -> Option<Gate<'_>> {
         if end <= start {
             return None;
         }
-        // Snapping across a faster tempo seam can collapse a one-frame gate.
-        // Match the editor's one-frame minimum only when both edges coincide.
-        if note.snapped != note.raw {
-            let frame = self.replay.frame(self.start + start).ok()?;
-            if self.replay.frame(self.start + end).ok()? <= frame {
-                end = self
-                    .replay
-                    .beat(frame.checked_add(1)?)
-                    .ok()?
-                    .min(self.end)
-                    .checked_sub(self.start)?;
-            }
-        }
-        let points = &self.replay.points[index][..note.point_count];
+        let note = self.notes.get(index)?;
+        let points = &self.points[index][..note.point_count];
         let count = points.partition_point(|p| p.offset.raw() <= end - start);
         Some(Gate {
             index,
@@ -400,17 +485,6 @@ impl<'a> Window<'a> {
             channel: note.channel,
             points: &points[..count],
         })
-    }
-
-    /// Half-open beat lookup costs two binary searches plus the matching gates.
-    /// Repeating a query has no effect on future reads or live keyboard input.
-    pub fn attacks(self, range: Range<u64>) -> impl Iterator<Item = Gate<'a>> {
-        let find = |at| {
-            self.first_gate
-                + self.replay.notes[self.first_gate..self.past_last_gate]
-                    .partition_point(|note| self.onset(note) < at)
-        };
-        (find(range.start)..find(range.end)).filter_map(move |index| self.gate(index))
     }
 }
 #[cfg(test)]

@@ -4,20 +4,28 @@ use super::*;
 use std::fs;
 
 #[test]
-fn editor_transport_tokens_leave_the_independent_cancellation_direction_intact() {
+fn editor_shortcut_tokens_leave_the_independent_cancellation_direction_intact() {
     use std::io::Write;
     let PreparationCancellation {
         token,
         mut receiver,
     } = PreparationCancellation::new_on_control().unwrap();
-    assert!(!token.take_transport_space_on_control());
-    receiver.write_all(&[1, 1]).unwrap();
-    assert!(token.take_transport_space_on_control());
-    assert!(token.take_transport_space_on_control());
-    assert!(!token.take_transport_space_on_control());
+    use crate::EditorShortcut::*;
+    assert_eq!(token.take_editor_shortcut_on_control(), None);
+    receiver.write_all(&[1, 2, 3, 4, 5, 6]).unwrap();
+    for expected in [
+        Some(TransportToggle),
+        Some(SoloIsolate),
+        Some(SoloToggle),
+        Some(SoloClearAll),
+        Some(SoloToggleLock),
+        None,
+    ] {
+        assert_eq!(token.take_editor_shortcut_on_control(), expected);
+    }
     receiver.write_all(&[1]).unwrap();
     token.cancel_on_control();
-    assert!(!token.take_transport_space_on_control());
+    assert_eq!(token.take_editor_shortcut_on_control(), None);
     receiver
         .set_read_timeout(Some(Duration::from_millis(200)))
         .unwrap();

@@ -37,7 +37,7 @@ impl Binding {
 }
 
 impl Stage {
-    fn running(&self) -> Option<Binding> {
+    pub(super) fn running(&self) -> Option<Binding> {
         match self {
             Self::Capturing {
                 binding,

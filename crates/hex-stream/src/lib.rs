@@ -38,6 +38,8 @@ mod worker;
 // --- Core runtime, configuration, and error surface ---
 pub use endpoint::EndpointStats;
 pub use hex_engine::{StreamPageExtent, StreamResourceExtent};
+/// Worker-side space probe for streaming a recording to disk. Never call on the audio thread.
+pub use hex_storage::project_folder::recording_space;
 pub use runtime::{
     AudioStreamStorageError, ConstructorPageLoan, ConstructorStreamDomain,
     GranularStreamPreparationAllowance, PagePoolReport, PendingStreamDomain, PreparedRolePromotion,

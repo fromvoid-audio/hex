@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, sync::atomic::Ordering::Acquire};
 mod console_set;
 #[path = "device_midi_insert_tests.rs"]
 mod device_insert;
+#[path = "device_overdub_tests.rs"]
+mod overdub;
 #[path = "device_midi_seven_frame_fixture.rs"]
 mod seven_frame;
 
@@ -804,6 +806,15 @@ fn assert_delayed_output_rejected(target: Target) {
 
 #[test]
 fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_switch() {
+    exercise_midi_clip_recording(false);
+}
+
+#[test]
+fn console_pass_delivers_the_same_notes_and_stop_across_arrangement_wraps() {
+    exercise_midi_clip_recording(true);
+}
+
+fn prepare_console_pass(wrap: bool, repeated: bool) -> overdub::Set {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(
@@ -839,6 +850,31 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
     else {
         panic!("session clip")
     };
+    if repeated {
+        let length = BeatTime::from_ratio(1, 4).unwrap();
+        editor
+            .execute(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip,
+                    source_length: length,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: length,
+                    looping: true,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    if wrap {
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48,
+                enabled: true,
+            }))
+            .unwrap();
+    }
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control
         .configure_device_resource_publication_on_control(
@@ -937,6 +973,35 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
         audio_revision: revision,
         output_identity: actual.output_identity,
         transport_epoch: control.status.transport_epoch.load(Acquire),
+    };
+    overdub::Set {
+        control,
+        callback,
+        input,
+        target,
+        editor,
+        scene,
+    }
+}
+
+fn exercise_midi_clip_recording(wrap: bool) {
+    let overdub::Set {
+        mut control,
+        mut callback,
+        input,
+        target,
+        editor,
+        ..
+    } = prepare_console_pass(wrap, false);
+    let track = target.capture.track;
+    let device = target.capture.device;
+    let hex_engine::midi_capture::MidiCaptureRoute::SessionMidi { clip, .. } = target.capture.route
+    else {
+        panic!("clip")
+    };
+    let context = hex_engine::AudioSourceContext {
+        project_generation: target.project_generation,
+        editor_revision: target.canonical_revision,
     };
     control.midi_recording.begin(target).unwrap();
     input.set_key(0, Some((60, 100, 1))).unwrap();

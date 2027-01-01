@@ -21,7 +21,10 @@ mod monitor;
 mod pairs;
 #[cfg(all(test, feature = "allocation-probe"))]
 pub(crate) use pairs::SceneInterface;
-pub use pairs::{MAX_INPUT_PAIRS, PairCapture, SceneInput};
+pub use pairs::{
+    MAX_INPUT_PAIRS, PairCapture, PreparedSceneInput, SceneInput, SceneInputSetup,
+    check_scene_input, spawn_scene_input_setup,
+};
 mod setup;
 mod take;
 mod take_alignment;
@@ -40,7 +43,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use monitor::{InputMonitor, InputMonitorEnd, MonitorCapture};
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use setup::{
-    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob,
+    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob, check_selected_input,
     spawn_monitor_input_setup, spawn_selected_take_setup,
 };
 use std::{

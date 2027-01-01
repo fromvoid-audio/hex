@@ -1040,3 +1040,344 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
         }
     }
 }
+
+#[test]
+fn recorded_console_destinations_do_not_erase_clips_or_collapse_into_one() {
+    for (capacity, alternate) in [(8_000_000, false), (0, false), (8_000_000, true), (0, true)] {
+        let files = Files::new();
+        let data = [
+            [[0.5, -0.5]; 480].as_slice(),
+            &[[0.25, 0.5]; 960],
+            &[[-0.5, -0.25]; 720],
+        ]
+        .concat();
+        let path = files.recorded_wav("sequence.wav", &data);
+        let source = fs::read(&path).unwrap();
+        let s = Service::new(48_000, 16, capacity).unwrap();
+        event(&s);
+        let send = |r| {
+            s.submit(r).unwrap();
+            event(&s)
+        };
+        let reset = || Request::NewWithAudioMode {
+            mode: crate::DocumentAudioMode::Resident,
+            reservation: Some(super::verified_source_tests::reservation(4)),
+        };
+        let blank = send(reset());
+        assert!(blank.project_replaced && blank.error.is_none());
+        let context = |state: &ViewState| AudioBatchContext {
+            project_generation: 1,
+            ..context(state)
+        };
+        let mut before = send(Request::Edit(
+            hex_project::TrackCommand::AddTrack {
+                name: "record".into(),
+            }
+            .into(),
+        ));
+        assert!(before.error.is_none());
+        if alternate {
+            before = send(Request::Edit(
+                hex_project::TrackCommand::AddTrack {
+                    name: "alternate".into(),
+                }
+                .into(),
+            ));
+            assert!(before.error.is_none());
+        }
+        for i in 0..3 {
+            before = send(Request::Edit(
+                hex_project::ClipCommand::AddScene {
+                    name: format!("take {i}"),
+                }
+                .into(),
+            ));
+            assert!(before.error.is_none());
+        }
+        let track = before.state.project.tracks()[0].id();
+        let scenes: Vec<_> = before
+            .state
+            .project
+            .scenes()
+            .iter()
+            .map(|s| s.id())
+            .collect();
+        let middle = before.state.project.tracks().last().unwrap().id();
+        let destination = |i: usize| {
+            if i == 1 && alternate {
+                (middle, scenes[0])
+            } else {
+                (track, scenes[i])
+            }
+        };
+        let ctx = context(&before.state);
+
+        let record = |context, frames| {
+            let earlier = [(0, 480, 480), (1, 1440, 960)].map(|(i, end_frame, len)| {
+                hex_project::CapturedAudioCell {
+                    track: destination(i).0,
+                    scene: destination(i).1,
+                    end_frame,
+                    period: Some(hex_project::BeatTime::from_ratio(len, 24_000).unwrap()),
+                }
+            });
+            Request::recorded_console_sequence(
+                path.clone(),
+                track,
+                scenes[2],
+                context,
+                None,
+                earlier.into(),
+                frames,
+            )
+            .unwrap()
+        };
+        for (request, control) in [
+            record(
+                AudioBatchContext {
+                    revision: ctx.revision + 1,
+                    ..ctx
+                },
+                2160,
+            ),
+            record(ctx, 2161),
+        ] {
+            let refused = send(request);
+            assert!(refused.error.is_some());
+            assert_ne!(control.progress().phase, AudioBatchPhase::Completed);
+            assert_eq!(refused.state.revision, ctx.revision);
+            assert_eq!(
+                refused.state.project.snapshot(),
+                before.state.project.snapshot()
+            );
+        }
+        let (request, control) = record(ctx, 2160);
+        let placed = send(request);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
+        assert_eq!(placed.state.revision, ctx.revision + 1);
+        let prior = placed.state.project.snapshot();
+        let other = files.recorded_wav("other.wav", &data);
+        let (dup, _) =
+            Request::recorded_console_take(other, track, scenes[2], context(&placed.state))
+                .unwrap();
+        let refused = send(dup);
+        assert!(
+            refused.error.is_some(),
+            "recording overwrote an occupied scene"
+        );
+        assert_eq!(refused.state.project.snapshot(), prior);
+        assert_eq!(placed.state.project.session_cells().len(), 3);
+        assert_eq!(placed.state.project.assets().count(), 1);
+        let asset = placed.state.project.assets().next().unwrap().id();
+        for (i, (start, end)) in [(0, 480), (480, 1440), (1440, 2160)]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(hex_project::SessionCellContent::Audio(clip)) = placed
+                .state
+                .project
+                .session_cell(destination(i).0, destination(i).1)
+            else {
+                panic!("recording missing")
+            };
+            assert_eq!(clip.asset(), asset);
+            assert_eq!((clip.source_start(), clip.source_end()), (start, end));
+            assert_eq!(
+                clip.loop_range().unwrap().period(),
+                (i != 2).then(|| hex_project::BeatTime::from_ratio(end - start, 24_000).unwrap())
+            );
+        }
+        for left in (0..3).rev() {
+            let step = send(Request::Undo);
+            assert!(step.error.is_none(), "{:?}", step.error);
+            assert_eq!(step.state.project.session_cells().len(), left);
+        }
+        let redone = send(Request::Redo);
+        let (collision, _) = record(context(&redone.state), 2160);
+        let refused = send(collision);
+        assert!(refused.error.is_some());
+        assert_eq!(
+            refused.state.project.snapshot(),
+            redone.state.project.snapshot()
+        );
+        assert!(send(Request::Redo).error.is_none());
+        assert_eq!(send(Request::Redo).state.project.snapshot(), prior);
+        let doc = files.0.join("sequence.hex");
+        assert!(send(Request::SaveNew(doc.clone())).save_complete);
+        drop(s);
+        let reopened = Service::new(48_000, 16, capacity).unwrap();
+        event(&reopened);
+        reopened.submit(reset()).unwrap();
+        assert!(event(&reopened).error.is_none());
+        reopened.submit(Request::Open(doc)).unwrap();
+        let result = event(&reopened);
+        assert!(result.open_complete, "{:?}", result.error);
+        assert_eq!(*result.state.project, *placed.state.project);
+        assert_eq!(fs::read(&path).unwrap(), source);
+    }
+}
+
+#[test]
+fn recorded_scene_uses_one_history_entry_for_both_audio_files_and_the_instrument() {
+    use hex_project::{BeatTime, ClipCommand, TrackCommand, TrackDeviceSlot};
+    for capacity in [8_000_000, 0] {
+        let files = Files::new();
+        let data = |name, sample: f32| files.recorded_wav(name, &vec![[sample, -sample]; 6_000]);
+        let left = data("left.wav", 0.25f32);
+        let right = data("right.wav", 0.5f32);
+        let source = [&left, &right].map(|p| fs::read(p).unwrap());
+        let s = Service::new(48_000, 16, capacity).unwrap();
+        event(&s);
+        let send = |r| {
+            s.submit(r).unwrap();
+            event(&s)
+        };
+        let reset = || Request::NewWithAudioMode {
+            mode: crate::DocumentAudioMode::Resident,
+            reservation: Some(super::verified_source_tests::reservation(4)),
+        };
+        assert!(send(reset()).project_replaced);
+        let context = |state: &ViewState| AudioBatchContext {
+            project_generation: 1,
+            ..context(state)
+        };
+        for name in ["left", "right"] {
+            assert!(
+                send(Request::Edit(
+                    TrackCommand::AddTrack { name: name.into() }.into()
+                ))
+                .error
+                .is_none()
+            );
+        }
+        let add = send(Request::Edit(
+            TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }
+            .into(),
+        ));
+        assert!(add.error.is_none(), "{:?}", add.error);
+        let before = send(Request::Edit(
+            ClipCommand::AddScene {
+                name: "pass".into(),
+            }
+            .into(),
+        ));
+        let project = &before.state.project;
+        let [a, b, keys] = [0, 1, 2].map(|i| project.tracks()[i].id());
+        let scene = project.scenes()[0].id();
+        let period = BeatTime::from_ratio(1, 4).unwrap();
+        let ctx = context(&before.state);
+        use crate::midi_recording::{MidiTakeBinding, RecordedMidiNote, SceneMidiTake};
+        let grid = hex_project::ResolvedInputGrid::fixed(project.meter_map(), period).unwrap();
+        let mut binding =
+            MidiTakeBinding::capture_session_cell(project, keys, scene, None, 0, grid).unwrap();
+        binding.set_session_end(period).unwrap();
+        let midi = SceneMidiTake {
+            binding: Arc::new(binding),
+            notes: Arc::from([RecordedMidiNote {
+                start_frame: 0,
+                end_frame: 600,
+                pitch: 73,
+                channel: 0,
+                velocity: 85,
+            }]),
+            expressions: Arc::from([]),
+            stop_frame: 6000,
+        };
+        let request_for = |context, second, path, midi| {
+            Request::recorded_console_scene(
+                vec![(a, left.clone()), (second, path)],
+                scene,
+                context,
+                Some(period),
+                6000,
+                midi,
+            )
+        };
+        assert!(request_for(ctx, a, right.clone(), None).is_err());
+        assert!(request_for(ctx, b, left.clone(), None).is_err());
+        let short = files.recorded_wav("short.wav", &[[0.0; 2]; 5999]);
+        for (request, control) in [
+            request_for(
+                AudioBatchContext {
+                    revision: ctx.revision + 1,
+                    ..ctx
+                },
+                b,
+                right.clone(),
+                None,
+            )
+            .unwrap(),
+            request_for(ctx, b, short, Some(midi.clone())).unwrap(),
+            request_for(ctx, keys, right.clone(), None).unwrap(),
+            request_for(
+                ctx,
+                b,
+                right.clone(),
+                Some(SceneMidiTake {
+                    stop_frame: 5999,
+                    ..midi.clone()
+                }),
+            )
+            .unwrap(),
+        ] {
+            let refused = send(request);
+            assert!(refused.error.is_some());
+            assert_ne!(control.progress().phase, AudioBatchPhase::Completed);
+            assert_eq!(refused.state.revision, ctx.revision);
+            assert_eq!(refused.state.project.snapshot(), project.snapshot());
+        }
+        let (request, control) = request_for(ctx, b, right.clone(), Some(midi)).unwrap();
+        let placed = send(request);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
+        assert_eq!(placed.state.revision, ctx.revision + 1);
+        let saved = &placed.state.project;
+        let (occupied, _) = request_for(context(&placed.state), b, right.clone(), None).unwrap();
+        let refused = send(occupied);
+        assert!(refused.error.is_some());
+        assert_eq!(refused.state.project.snapshot(), saved.snapshot());
+        assert_eq!(saved.session_cells().len(), 3);
+        assert_eq!(saved.assets().count(), 2);
+        for (track, path) in [(a, &left), (b, &right)] {
+            let Some(hex_project::SessionCellContent::Audio(clip)) =
+                saved.session_cell(track, scene)
+            else {
+                panic!("no audio cell")
+            };
+            assert_eq!(saved.asset(clip.asset()).unwrap().path(), path);
+            assert_eq!((clip.source_start(), clip.source_end()), (0, 6000));
+            assert_eq!(clip.loop_range().unwrap().period(), Some(period));
+        }
+        let notes = saved
+            .midi_source(saved.session_cell(keys, scene).unwrap().clip_id().unwrap())
+            .unwrap();
+        assert_eq!(notes.loop_end(), period);
+        assert_eq!(notes.notes()[0].pitch(), 73);
+        // Committed IDs stay consumed even when a whole scene is undone.
+        let mut expected = project.snapshot();
+        expected.next_id = saved.snapshot().next_id;
+        assert_eq!(send(Request::Undo).state.project.snapshot(), expected);
+        assert_eq!(
+            send(Request::Redo).state.project.snapshot(),
+            saved.snapshot()
+        );
+        let doc = files.0.join("scene.hex");
+        assert!(send(Request::SaveNew(doc.clone())).save_complete);
+        drop(s);
+        let reopened = Service::new(48_000, 16, capacity).unwrap();
+        event(&reopened);
+        reopened.submit(reset()).unwrap();
+        assert!(event(&reopened).error.is_none());
+        reopened.submit(Request::Open(doc)).unwrap();
+        let result = event(&reopened);
+        assert!(result.open_complete, "{:?}", result.error);
+        assert_eq!(*result.state.project, **saved);
+        assert_eq!([&left, &right].map(|p| fs::read(p).unwrap()), source);
+    }
+}

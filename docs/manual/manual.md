@@ -125,13 +125,13 @@ press `command+f` to search. pick a category such as **samples**, **devices** or
 
 drag a clip or a track header to a folder under **places**, or drop it on **devices** to keep it in hex’s library (`~/Documents/hex/library`). an editable `.hexclip` keeps the notes or audio, loop settings and device chain. a `.hextrack` keeps the whole track, including its arrangement and console clips. hold `option` while dropping an arrangement audio clip into a folder to bounce a wav instead.
 
-with auto-audition on, click a saved item to hear up to four seconds of its sound. drag it to the gap between tracks or below the last track to make a new track. drop it on an empty track to restore its devices, or on a track already in use to keep that track’s sound and add the clips. a single clip starts where you drop it. a whole track keeps its original timing.
+with auto-audition on, click a saved item to hear up to four seconds of its sound. drag it to the gap between tracks or below the last track to make a new track. drop it on an empty track to restore its devices, or on a track already in use to keep that track’s sound and add the clips. as you drag a saved clip over the arrangement, its waveform or notes show where it will start and end. move across the grid or between tracks to adjust the placement before you let go. a whole track keeps its original timing.
 
-hex copies referenced audio into a shared **samples** folder beside the saved files. move that folder with the files when you move your library. the preview travels inside each file.
+each new `.hexclip` includes its original samples and preview. move or share the file on its own. when you drop it into a project, hex keeps a copy of the samples for that project. older clips and `.hextrack` files still use the shared **samples** folder beside them. keep that folder with those files. to pack an older clip, drag it into the arrangement with its samples available and save a new clip.
 
 ## places, collections and tags
 
-- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving a saved clip or track copies its samples and leaves shared samples in place.
+- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving an older clip or a saved track copies its samples and leaves shared samples in place.
 - right-click a folder and choose **new folder** to create a subfolder. right-click a file or folder to **rename** it or **move to trash**.
 - choose **duplicate** (`command+d`) to make a copy alongside the original. to copy elsewhere, choose **copy** (`command+c`), select a destination folder and choose **paste** (`command+v`). the browser has its own clipboard and gives copies unused names. copy a whole project folder to include its samples.
 - drag a folder onto **places** to keep it at hand.
@@ -171,7 +171,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
 - click the thin strip on the left of **s** to lock or unlock solo in arrangement or console. `option`-click anywhere on **s** does the same.
-- the selection stays available from other panels and the separate terrain and spectrogram windows. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
+- the selection stays available from other panels and the separate terrain and spectrogram windows. it also works while the computer keyboard plays notes. typing, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -267,8 +267,8 @@ scenes can include audio streamed from disk. plug-ins must support offline rende
 - hold `command` while dragging to ignore the grid, or `shift` to line up with nearby clips and locators.
 - when you move a clip freely, a coloured bar shows how early or late its start is. it fades from the nearest grid line towards the clip, from green for slightly off to red for almost halfway. with several clips selected, watch the one you grabbed.
 - hold `command+option` and drag to slide the contents without moving the clip.
-- `d` makes an independent copy. `command+d` makes a [linked copy](#linked-copies).
-- `shift+d` extends each selected clip as a loop. keep `shift` held and tap `d` again to add each clip’s original length. if the selected clips would collide, the whole edit stops. with time selected, `shift+d` loops that range.
+- `d` or `option`-drag on an existing track makes an independent copy. `command+d` or `option+shift`-drag creates a [clip instance](#clip-instances). drop it next to the original or leave a gap.
+- `shift+d` turns on **loop** and adds one repeat to each selected clip under the same header. each press adds one cycle, even if you release `shift` between presses. if the clips would collide, the whole edit stops. with time selected, `shift+d` loops that range.
 - `r` reverses, `c` or `/` switches a clip off and on, and `x` deletes it.
 - `g` groups clips into one. `command+g` or `option+g` renders them into one plain clip.
 
@@ -382,7 +382,7 @@ stripes in a group cell show up to three clip colors from that scene. fold the g
 
 - double-click an empty cell to create a looping midi clip, or drop in a sample to play it once. right-click a clip and choose **loop** to change this.
 - drag from an empty cell to select a rectangle. hold `command` to begin on a clip. `shift`-click extends the selection. `command`-click adds or removes individual cells.
-- `d` copies the selection to the next rows with room for it, adding scenes if needed. `command+d` makes linked copies. `delete` clears the selected cells.
+- `d` copies the selection to the next rows with room for it, adding scenes if needed. `command+d` creates instances. `delete` clears the selected cells.
 - drag a selected clip to move the selection together. hold `option` over empty cells to copy. if a destination is occupied, the selection stays in place.
 - drop on the line between columns to create tracks. hold `option` at the line to move the clips with copies of their device chains. hold near an edge to scroll.
 - open a clip to use the same editor as in the arrangement. for an audio sample, `option`-drag a source boundary to adjust it by one frame.
@@ -406,6 +406,12 @@ select an empty cell on an armed track and press `shift`-`return` to record. pre
 the cell shows **setup** while the input opens, **in** for a count or queued start, and **rec** once recording begins. the notes or waveform show what has arrived. **queued** changes to **end** with the time left once the audio clock confirms the line. keep playing until then. **▶ saving** means the loop is playing while hex stores it. the line below shows its position. **saved** confirms the clip has taken over playback. if **check** appears, read the status message before trying again. a saved clip can be launched again after restoring the output.
 
 the start and finish follow the launch quantization in the toolbar. if an input is still getting ready at the line, recording waits for the next one. choose **none** for an immediate start or finish. a grid-aligned audio loop stays in time with the set and keeps the original recording. audio uses the track’s chosen input from another track or an audio interface. the arrangement loop does not end a cell recording.
+
+## recording a scene
+
+arm two or more tracks and choose a row with an empty cell on each one. click **●** beside the scene launch button. hex waits for every input and starts the tracks on the same line. click the row’s **■** to finish together and play the loops. one undo removes the recorded pass.
+
+a scene can record one instrument, one audio track routed from the mix and up to four stereo pairs from the selected interface. interface tracks take channels 1–2, 3–4, 5–6 and 7–8 in project order, regardless of which track you armed first. check the channel count and sample rate before starting. if you hear the input through your interface, turn off software monitoring on that track.
 
 ## following clips and scenes
 
@@ -438,7 +444,7 @@ press `tab` to find the selected track in the other view. with several tracks se
 - drag one or more console clips, press `tab` and drop them on arrangement lanes to copy them. clips from successive scenes follow one another in time. the preview shows where they will land.
 - drop between arrangement tracks to create new tracks, or on a group lane to create tracks inside it. hold `option` at a gap to move the clips out of the console with copies of their device chains.
 - audio keeps its events, warp settings, gain and fades. reversed midi keeps its editable notes and repeats the whole reversed section when looping.
-- drag a console scene and press `tab` to place it in the arrangement. to go the other way, hold `shift+option` when you start dragging an arrangement scene. you can also right-click it and choose **add to console**. hold `command` while choosing it for a linked copy.
+- drag a console scene and press `tab` to place it in the arrangement. to go the other way, hold `shift+option` when you start dragging an arrangement scene. you can also right-click it and choose **add to console**. hold `command` while choosing it to create instances.
 
 ## the mixer strip
 
@@ -449,6 +455,10 @@ each strip lists the track's devices, sends, pan, fader and peak level. click a 
 ![the audio clip editor.](images/audio.png)
 
 select an audio clip to open the clip editor. **events** shows the pieces inside the clip and **source** shows the original file.
+
+in the arrangement, one continuous header ties the individual audio events together. double-click that header to edit events in place. the clip header dims and each event gets its own header. drag an event header to move it or drag its edges to trim. click the waveform and press `e` to split an event, or drag across the waveform to select time. edits follow the same event across repeats and instances.
+
+double-click the clip header again or click elsewhere in the arrangement to return to whole-clip editing. in automation view, the area below the clip header stays available for automation.
 
 drag the divider beside the inspector to make more room for controls or for the timeline. the width carries over when you switch between audio and midi. press `escape` during a drag to restore the previous width.
 
@@ -467,7 +477,7 @@ drag the divider beside the inspector to make more room for controls or for the 
 
 ## warping and pitch
 
-select a complete audio recording in the arrangement and choose **detect bpm** in the clip inspector. hex checks the original file for a steady beat. you can cancel without changing the clip. use one unlinked, unlooped recording between six seconds and one hour.
+select a complete audio recording in the arrangement and choose **detect bpm** in the clip inspector. hex checks the original file for a steady beat. you can cancel without changing the clip. use one independent recording with loop off between six seconds and one hour.
 
 - check the source beat times near the start, middle and end. a positive offset means the attack falls after the proposed beat. **check pulse** or **weak pulse** calls for a closer listen. a single tempo may drift if the performance speeds up or slows down.
 - try **½** or **×2** if the pulse feels too fast or too slow. adjust the tempo by 1 bpm or hold `shift` for 0.01 bpm. move the first beat by 1 ms or hold `shift` for 10 ms.
@@ -490,11 +500,15 @@ turn **pitch** to transpose. with warp off, lowering the pitch slows the sound a
 
 click **automation** in the clip editor to draw a gain curve inside the clip. click to add a point and double-click to remove it. the curve repeats with the clip's loop.
 
-## linked copies
+## clip instances
 
-`command+d` makes a copy that stays linked. change the pitch, warp or events in one copy and all of them follow. position, trim, loop and fades belong to each copy. for midi clips, the notes are shared.
+turn on **loop** to repeat the same material. in the console, a looping clip plays until you stop it. with loop off, it plays once. in the arrangement, playback ends at the right edge of the clip. if only one cycle fits, you hear it once. drag the right edge of a looping clip to reveal more repeats or part of a repeat.
 
-a link icon marks linked clips. press `shift+i` to make one independent.
+use `command+d` or `option+shift`-drag to create another instance. each instance has its own header, even when two touch. the overlapping rectangles on the header show that edits to audio events, pitch, warp or midi notes affect every instance and repeat.
+
+you can move or trim one instance without changing the others. each has its own play start, loop range, length, fades and clip automation. choose **apply settings to instances** to share the supported settings.
+
+to edit the content of one instance independently, select it and press `shift+i` (**make unique**). undo restores the connection. use `d` for an independent copy from the start.
 
 ## removing silence
 
@@ -504,7 +518,7 @@ right-click a clip and choose **preview silence removal…** to cut out the quie
 
 open **events** and drag a sample from the browser onto the waveform. the preview shows where the new event will start. hold `command` to ignore the grid. the new event replaces the audio it covers and leaves the rest in place.
 
-use an unlinked clip with warp off. if the clip is linked, press `shift+i` in the arrangement to make it independent first.
+use an independent clip with warp off. if it shares content with other instances, press `shift+i` in the arrangement to make it independent first.
 
 ## following the clip loop
 
@@ -539,7 +553,7 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
+press `m` to play notes from the computer keyboard. the keys `a w e d f t g y h u j k o l p ;` play notes, with one semitone left out between `w` and `e`. `l` plays that note an octave higher. `s` still solos the selected tracks. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
 
 press `m` again to return to single-letter editing shortcuts.
 
@@ -619,7 +633,13 @@ hold `shift` to adjust the range without snapping. `option`-drag inside it to mo
 
 ![an automation lane over dimmed clips.](images/automation.png)
 
-press `a` to show automation. `shift+a` shows every lane in use. click a device parameter or a track's volume to see its lane.
+press `a` to show or hide automation. the selected track stays in place when it is visible and there is room to scroll.
+
+click a clip header to select it or drag the header to move it. the area below the header is for automation, with the highest value at the top.
+
+click a device parameter or a track's volume to preview its curve over the clips. a dotted line shows the current value when there are no points.
+
+add the first point and a separate lane appears below the track. edit the same curve in either place. choosing another control changes the preview and leaves the lanes below in place. `shift+a` brings hidden lanes back into view.
 
 ## drawing
 
@@ -628,7 +648,10 @@ press `a` to show automation. `shift+a` shows every lane in use. click a device 
 - `option`-drag a device automation segment to bend it. `option`-double-click to straighten it.
 - drag across points to select them. `h` switches them between curves and steps. `backspace` deletes them.
 - double-click a device automation point to remove it.
-- drag across empty space to select a range. drag its handles to scale or stretch the curve, or press `0` to simplify it.
+- drag from empty space across one or more lanes to select the same time range in each. a preview and its own lane count once.
+- drag inside a multi-lane selection to move the curves together. drag the side handles to stretch time, or the top and bottom handles to scale values. corner handles tilt the curves.
+- copy, cut, paste, duplicate and delete apply to the selected lanes together. paste places the curves on their original lanes at the new time. one undo restores the whole edit.
+- select a range in one device lane and press `0` to simplify the curve.
 - select points and click the value in the status bar to type an exact number.
 - press `i` to add a locator without leaving automation view.
 
@@ -745,6 +768,8 @@ drag either edge to resize. the edited buttons change color. click one to restor
 4. click **match** to bring the reference to the loudness of your mix.
 5. click **cmp** to draw both spectra together.
 
+the waveform is amber while you hear the reference and grey when it is paused or running silently for comparison. press `space` or click the main **play** button to return to your mix. if the mix is already playing, it continues from its current position.
+
 drag across the waveform to loop a passage. drag either edge to resize it. `shift`-drag inside the loop or drag its lower grip to move it. scroll to zoom at the pointer and `shift`-scroll or middle-drag to pan.
 
 click an empty slot from **1** to **4** to store the loop. click a filled slot to recall it. the reference is saved with the project.
@@ -809,6 +834,8 @@ hex runs vst3 instruments and effects on apple silicon macs, each in its own pro
 clap effects work too, with **scan clap**. clap instruments and audio units are not supported.
 
 press `space` in a plug-in window to play and stop. you can turn that off under **settings → midi & plug-ins**.
+
+in a vst3 window, `s` and its `shift` and `option` forms solo tracks as in hex, unless the plug-in uses the key itself, for example in a text field.
 
 ## controlling a device from midi
 
@@ -1731,7 +1758,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
-| play consecutive semitones | `a w s e d f t g y h u j k o l p ;` |
+| play notes | `a w e d f t g y h u j k o l p ;` |
 | octave down / up while playing keys | `z` / `x` |
 | velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
@@ -1791,9 +1818,9 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | copy / cut / paste | `command+c` / `command+x` / `command+v` |
 | paste at the audible playhead | `v` |
 | paste over the selection | `command+y` |
-| duplicate / duplicate as a linked copy | `d` / `command+d` |
-| make a linked copy independent | `shift+i` |
-| extend as a loop | `shift+d` |
+| duplicate / create instance | `d` / `command+d` |
+| make instance unique | `shift+i` |
+| add one repeat | `shift+d` |
 | delete | `x`, `backspace` or `delete` |
 | split at the cursor | tap `e` |
 | cut the clip under the pointer | hold `e` and click |
@@ -1852,7 +1879,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | extend a console selection | `shift`-click |
 | add or remove a console cell | `command`-click |
 | select a rectangle starting on a clip | `command`-drag |
-| duplicate console clips / make linked copies | `d` / `command+d` |
+| duplicate console clips / create instances | `d` / `command+d` |
 | clear selected console cells | `backspace` or `delete` |
 | copy console clips to empty cells | `option`-drag |
 | move clips with their device chains to new tracks | `option`-drag to a gap |

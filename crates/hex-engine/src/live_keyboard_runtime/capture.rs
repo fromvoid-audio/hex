@@ -78,7 +78,7 @@ impl ComputerKeyboardRuntime {
             .as_mut()
             .ok_or(Invalid("midi capture storage is unavailable"))?;
         capture.invalidate();
-        capture.binding = Some(binding);
+        capture.bind(binding);
         capture.active = true;
         capture.faulted = None;
         capture.route = route;
@@ -1039,6 +1039,15 @@ mod tests {
 
     #[test]
     fn session_midi_clip_capture_binds_performance_clock_and_faults_on_route_or_origin_change() {
+        exercise_session_pass(false);
+    }
+
+    #[test]
+    fn held_session_note_keeps_its_performance_clock_through_wraps_and_a_saved_toggle() {
+        exercise_session_pass(true);
+    }
+
+    fn exercise_session_pass(wrap: bool) {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(8_000).unwrap(), 16).unwrap();
         let hex_project::Created::Track(track) = editor
@@ -1075,6 +1084,17 @@ mod tests {
         else {
             panic!("session clip")
         };
+        if wrap {
+            editor
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::SetLoopRegion {
+                        start: 8,
+                        end: 96,
+                        enabled: true,
+                    },
+                ))
+                .unwrap();
+        }
         let project = editor.project().clone();
         let clock = Arc::new(KeyboardActivationClock::default());
         let input = Arc::new(
@@ -1162,6 +1182,51 @@ mod tests {
         assert_eq!(render.events.len(), 1);
         assert_eq!(render.events[0].performance_frame, 64);
 
+        if wrap {
+            let on = render.events[0];
+            runtime.begin_midi_capture_quantum();
+            runtime.render(&mut [[0.0; 2]; 213]).unwrap();
+            let block = runtime.midi_capture_render(1).unwrap().unwrap();
+            assert!(block.events.is_empty());
+            assert_eq!(block.clock.content_frame, 80);
+            assert_eq!(runtime.position(), 29);
+            editor
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::ToggleLoopRegion,
+                ))
+                .unwrap();
+            let mut next = playback(editor.project(), track, &input);
+            next.try_inherit_runtime_in_control_context(&mut runtime, Some(1), Some(1))
+                .unwrap();
+            assert!(next.midi_capture_carries(1));
+            input.set_key(0, None).unwrap();
+            next.begin_midi_capture_quantum();
+            next.render(&mut [[0.0; 2]; 16]).unwrap();
+            assert_eq!(next.midi_capture_fault(1), None);
+            assert_eq!(
+                next.session_route_status(0).unwrap().active_origin,
+                Some(origin)
+            );
+            let block = next.midi_capture_render(1).unwrap().unwrap();
+            assert_eq!(block.binding, base_binding);
+            assert_eq!(
+                block.clock,
+                MidiCaptureClock {
+                    content_frame: 293,
+                    performance_frame: 293,
+                    loop_pass: 0
+                }
+            );
+            assert_eq!(
+                block.events,
+                &[AcceptedMidiNote {
+                    performance_frame: 293,
+                    event: MidiCaptureEvent::Off,
+                    ..on
+                }]
+            );
+            runtime = next;
+        }
         // Switching the route away from the Console clip immediately faults with RouteChanged.
         runtime
             .try_apply_action(crate::playback::PlaybackAction::Session(
