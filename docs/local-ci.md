@@ -938,6 +938,71 @@ Record executable copy setup, process wall time and harness time. Report the
 compilation and one-time signature preparation separately. The fresh copy tests
 a new executable identity on the current filesystem cache.
 
+### Mixed Console recording
+
+Run the headless qualification on an idle Mac from a clean checkout. Prepare
+both controlled instrument receipts as described above. Keep the default
+receipt directories or set `HEX_VST3_MACOS_RECEIPT` and
+`HEX_VST3_INSTANCE_RECEIPT` to the verified files. Use the same release
+profile and the same machine when comparing revisions.
+
+```sh
+python3 scripts/cargo-slot.py python3 scripts/live_set.py
+```
+
+The runner prints its directory under `artifacts/live-set/`. Keep
+`report.json` and the individual logs together. The report identifies the
+revision, compiler, host, verified fixture inputs, build time, commands,
+per-process wall times and measurement fields. Missing cases, missing
+measurements and callback deadline misses fail the run. Review the failing
+log even when the remaining scenarios pass.
+
+The first run and repeat each start a new process. They share the operating
+system's file cache. Neither receives external read-ahead. Native stream
+setup includes the same best-effort first read as a device open when the
+desktop worker has not completed one. The report includes that setup in
+the process wall time. Each renders 1,000 scene changes at 44.1 kHz with
+128 frames and at 48 kHz with 64 frames. The 24 tracks include a live
+instrument, its print, a simulated interface and streamed and resident
+backing. The callback timer includes the allocation probe. Queue peaks count
+pending MIDI receipts and output packets before the writer drain. Stream
+storage figures describe reservations. The separate process high-water mark
+and minor and major page faults include setup and worker activity.
+
+The hosted mix runs the same 1,000 changes per rate with a controlled
+instrument in a separate process. The test records the time waiting for
+worker completion outside each callback. The peak and each late callback
+include the performance frame, elapsed time for setup, rendering and
+completion, thread CPU time and the worker wait for that block. Page-ins are
+process-wide changes measured outside the callback. Their presence does not
+prove that the rendering thread waited for a page. Every deadline uses the
+whole callback’s elapsed time, including time away from the CPU.
+
+The opt-in extended tests also fail when invoked directly if any block
+misses its deadline. Both rates finish and all workers retire before that
+check. On Apple silicon the test thread requests the same user-initiated
+scheduling class as the plug-in transport worker. The headless loop runs
+as fast as possible and has no physical callback scheduling guarantee.
+The report includes system load averages before and after each process
+and its context switch counts. These describe the run as a whole. Do not
+attribute a particular late block to a context switch from these totals.
+
+Two additional runs repeat the native and hosted mix on separate APFS
+copies of their test executables. Before starting each child, read the first
+128 MiB or the whole file if smaller, in 1 MiB chunks. This mirrors one
+startup pass of the desktop executable cache. The test does not repeat the
+desktop worker’s periodic reads or clear the system cache. The report
+separates copy time, bytes read and read time from callback timing. These
+runs use the original deadlines and cannot replace a failing first run.
+Use a local APFS volume for the checkout and build target.
+
+Rapid recording checks 64 batches of 16 adjacent cells at 48 kHz. Separate
+cases cover playback, injected faults, controlled hosted processing, history
+and editor commands. The hosted tests wait for worker publication and check
+the audio samples. They cannot establish a hardware deadline. Reserve
+loopback measurements, interface disconnects and listening for the physical
+rehearsal.
+
 ### Large-project performance
 
 Compare release builds on the same hardware with matching workload, sample

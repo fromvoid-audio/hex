@@ -34,6 +34,9 @@ use super::*;
 use hex_engine::{LaunchQuantization as Grid, SessionPlaybackCommand as Cmd};
 use hex_project::{ClipCommand, TrackCommand as Mix};
 
+#[path = "device_console_rapid_tests.rs"]
+mod rapid;
+
 const START: u64 = 8;
 const SCENE: u64 = 3000;
 const CUT: u64 = 6000;

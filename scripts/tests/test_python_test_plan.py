@@ -335,6 +335,8 @@ class SelectionTests(unittest.TestCase):
             ("scripts/tests/test_device_package_builder.py", "test_device_package_builder"),
             ("scripts/nightly_schedule.py", "test_nightly_schedule"),
             ("scripts/tests/test_nightly_schedule.py", "test_nightly_schedule"),
+            ("scripts/live_set.py", "test_live_set"),
+            ("scripts/tests/test_live_set.py", "test_live_set"),
         ):
             with self.subTest(path=path):
                 chosen = selection([path], modules=modules)

@@ -481,6 +481,7 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
     let reserved = observed_usage(&control);
     assert_eq!(reserved.occupied_domains, 1);
     let mut peak_routes = 0;
+    let mut output_peak = 0;
     for index in 1..=changes {
         if index == 5 {
             control
@@ -533,6 +534,7 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
                 if !released {
                     interface.submit(at + 512, quantum);
                 }
+                output_peak = output_peak.max(take.output.queued_packets());
                 if let Some(frames) = take.poll_on_worker().expect("aligned input") {
                     assert_eq!(frames, printed.len() as u64);
                     ended = true;
@@ -608,6 +610,14 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
     assert!(take.output.scene_inputs[0].copy_confirmed(0, &mut physical));
     assert!(physical.iter().all(|&pair| pair == [1. / 32., 1. / 64.]));
     assert_eq!(punch, BTreeSet::from([keys, print, monitor]));
+    let backlog = control.midi_recording.backlog();
+    let capacity = take.output.writer_packet_capacity();
+    assert!((1..=backlog.capacity).contains(&backlog.peak));
+    assert!((1..=capacity).contains(&output_peak));
+    eprintln!(
+        "live_queue rate={rate} midi_peak={} midi_capacity={} output_peak={output_peak} output_capacity={capacity}",
+        backlog.peak, backlog.capacity
+    );
     verify_take(&mut control, rate, on, off, 67, &printed);
     assert_eq!(peak_routes, backing.len() + 3);
     let misses = report(rate, quantum, changes, samples);
