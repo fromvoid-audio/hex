@@ -553,7 +553,18 @@ fn ready_midi_input_does_not_cut_the_track_or_record_until_the_grid() {
                 generation: target.project_generation,
                 epoch: target.transport_epoch,
                 grid: Grid::ThirtySecond,
-                input: Input::Midi(target.capture.take_id),
+                input: Input::Midi(
+                    target.capture.take_id,
+                    Box::new(
+                        hex_engine::midi_capture::replay::Replay::prepare(
+                            hex_project::TempoMap::constant(48_000, hex_project::Tempo::DEFAULT)
+                                .unwrap(),
+                            None,
+                            hex_project::ResolvedInputGrid::off(),
+                        )
+                        .unwrap(),
+                    ),
+                ),
             })
             .unwrap();
         control.midi_recording.begin(target).unwrap();
