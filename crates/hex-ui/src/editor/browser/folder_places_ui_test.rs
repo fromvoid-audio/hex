@@ -64,7 +64,13 @@ fn fixture(
                 EditorView::new_for_test_with_environment(
                     window,
                     cx,
-                    Service::new(48_000, 32, 8_000_000).unwrap(),
+                    Service::with_recovery(
+                        48_000,
+                        32,
+                        8_000_000,
+                        environment.root().join("recovery/untitled.hex-journal"),
+                    )
+                    .unwrap(),
                     Arc::clone(&environment),
                 )
             })
@@ -849,7 +855,12 @@ fn drag_folder_and_saved_item_into_another_folder(cx: &mut TestAppContext) {
         .clone()
         .with_asset_fingerprints([(asset, fingerprint)])
         .unwrap();
-    hex_storage::library_item::save_new(&clip, &project, &[[0.1, 0.1]]).unwrap();
+    // Historical clips share adjacent samples, including on Browser moves.
+    let mut legacy = b"HEXCLP01".to_vec();
+    legacy.extend(project.sample_rate().to_le_bytes());
+    legacy.extend(0_u32.to_le_bytes());
+    legacy.extend(hex_storage::encode(&project).unwrap());
+    std::fs::write(&clip, legacy).unwrap();
     let original = std::fs::read(&clip).unwrap();
     settle_catalog(&editor, visual);
     editor.update(visual, |view, cx| {
