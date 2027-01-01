@@ -377,21 +377,21 @@ impl Take {
                 .is_some_and(|state| Arc::ptr_eq(state, &capture.state))
     }
 
-    pub(super) fn write_routed(&self, offset: u64, packet: &Packet) {
+    pub(super) fn write_routed(&self, offset: u64, packet: &Packet, range: std::ops::Range<usize>) {
         // A timing observation without routed feeds has no authority to
         // publish samples. The input drain owns that range.
-        if self.gains.is_empty() || offset >= self.samples.len() as u64 {
+        if self.gains.is_empty() || range.is_empty() || offset >= self.samples.len() as u64 {
             return;
         }
         let mut mix = [[0.0; 2]; FRAMES];
         for (layer, gain) in packet.pcm.chunks_exact(FRAMES).zip(&self.gains) {
-            for (dst, src) in mix[..packet.frames].iter_mut().zip(layer) {
+            for (dst, src) in mix[..range.len()].iter_mut().zip(&layer[range.clone()]) {
                 dst[0] += src[0] * gain;
                 dst[1] += src[1] * gain;
             }
         }
-        if hex_engine::all_finite_frames(&mix[..packet.frames]) {
-            self.write(offset, &mix[..packet.frames]);
+        if hex_engine::all_finite_frames(&mix[..range.len()]) {
+            self.write(offset, &mix[..range.len()]);
         }
     }
 

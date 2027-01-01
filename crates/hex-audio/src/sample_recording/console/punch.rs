@@ -136,10 +136,10 @@ impl Callback {
         let audio_ready = if take.audio_lane().is_none() {
             true
         } else if let Some(active) = capture.as_ref() {
-            if active.layout.timing_only {
+            if active.layout.timing_only || take.has_scene_inputs() {
                 let origin = frame.saturating_sub(span.start as u64);
                 let mut ready = true;
-                for lane in take.lanes().filter(|t| !t.midi) {
+                for lane in take.lanes().filter(|t| !t.midi && t.gains.is_empty()) {
                     if lane.admission.origin.load(Relaxed) == UNSET {
                         lane.admission.origin.store(origin, Release);
                     }
@@ -147,9 +147,7 @@ impl Callback {
                 }
                 ready
             } else {
-                take.additional
-                    .iter()
-                    .all(|s| !s.take.gains.is_empty() || s.take.admission.input_ready.load(Acquire))
+                true
             }
         } else {
             false
