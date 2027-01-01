@@ -375,6 +375,9 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let held = modifiers.secondary();
+        if let Some(drag) = &self.browser.saved_clip {
+            self.hover_library_item(drag, window.mouse_position(), held, cx);
+        }
         let copy = modifiers.alt;
         if let Some(drag) = self.interaction.active_clip_drag.clone() {
             let alignment_changed = self.set_clip_alignment(&drag, modifiers.shift);

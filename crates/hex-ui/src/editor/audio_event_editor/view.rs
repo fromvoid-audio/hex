@@ -1,7 +1,7 @@
 //! Audio event editor view assembly and shared frame geometry.
 
 mod events;
-mod gestures;
+pub(super) mod gestures;
 mod markers_layer;
 mod overlays;
 mod sample_drop;

@@ -39,12 +39,9 @@ impl EditorView {
             })
         };
         // Section focus shows every clip in each visible row. The canonical
-        // ID cache cannot yet contain new IDs from a committed copy or paste.
-        let is_committed_edit_view = self
-            .arrangement_duplicate_view()
-            .or_else(|| self.committed_section_copy_view())
-            .or_else(|| self.arrangement_paste_view())
-            .or_else(|| self.time_range_copy_view())
+        // ID cache cannot yet contain new IDs from a pending edit, copy or paste.
+        let is_pending_edit_view = self
+            .pending_edit_view()
             .is_some_and(|view| std::ptr::eq(view.as_ref(), state));
 
         if let Some(snapshot) = self
@@ -52,10 +49,7 @@ impl EditorView {
             .as_ref()
             .filter(|snapshot| std::ptr::eq(snapshot.as_ref(), state))
             .or_else(|| {
-                self.arrangement_duplicate_view()
-                    .or_else(|| self.committed_section_copy_view())
-                    .or_else(|| self.arrangement_paste_view())
-                    .or_else(|| self.time_range_copy_view())
+                self.pending_edit_view()
                     .filter(|snapshot| std::ptr::eq(snapshot.as_ref(), state))
             })
             .cloned()
@@ -94,7 +88,7 @@ impl EditorView {
                         viewport,
                         grid: std::rc::Rc::clone(grid),
                         excluded: std::rc::Rc::from([]),
-                        is_committed_edit_view,
+                        is_pending_edit_view,
                     },
                 );
                 return self.wrap_track_lane_canvas(
@@ -130,7 +124,7 @@ impl EditorView {
                     excluded.push(entry.id);
                     continue;
                 }
-                if !is_committed_edit_view && !self.arrangement_clip_visible(entry.id) {
+                if !is_pending_edit_view && !self.arrangement_clip_visible(entry.id) {
                     continue;
                 }
                 match entry.kind {
@@ -445,7 +439,7 @@ impl EditorView {
                     viewport,
                     grid: std::rc::Rc::clone(grid),
                     excluded: std::rc::Rc::from(excluded),
-                    is_committed_edit_view,
+                    is_pending_edit_view,
                 },
             );
             return self.wrap_track_lane_canvas(
@@ -465,7 +459,7 @@ impl EditorView {
                 timeline,
                 viewport_end,
                 moved,
-                is_committed_edit_view,
+                is_pending_edit_view,
             },
             hides_group_member,
             cx,

@@ -487,6 +487,8 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1440.0), px(800.0)));
+    // The catalog loaded at startup would replace the fixture.
+    visual.run_until_parked();
 
     let fx_hex = "11".repeat(16);
     let inst_hex = "22".repeat(16);
