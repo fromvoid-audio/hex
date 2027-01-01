@@ -341,16 +341,16 @@ fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
         group
     });
     settle(&editor, &mut visual);
+    editor.update(&mut visual, |_, cx| cx.notify());
+    visual.run_until_parked();
     let id = group.value();
     for row in [
+        format!("group-overview-{id}"),
         format!("group-head-top-bar-{id}-0"),
         format!("group-output-mute-{id}-0"),
     ] {
-        assert!(
-            visual
-                .debug_bounds(Box::leak(row.into_boxed_str()))
-                .is_some()
-        );
+        let row: &'static str = Box::leak(row.into_boxed_str());
+        assert!(visual.debug_bounds(row).is_some(), "{row} is not painted");
     }
     if header {
         visual.simulate_keystrokes("escape");
