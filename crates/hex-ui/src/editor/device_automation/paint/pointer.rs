@@ -100,6 +100,7 @@ impl EditorView {
         let lanes = &self.tracks.automation_view.devices;
         if self.edit_pending()
             || lanes.pending.is_some()
+            || lanes.group.pending.is_some()
             || lanes.draft.is_some()
             || lanes.curve_draft.is_some()
             || lanes.transform_draft.is_some()
@@ -108,6 +109,17 @@ impl EditorView {
         {
             return false;
         }
+        if self.begin_group_transform(
+            group::Lane::Device(target),
+            viewport,
+            rect,
+            event,
+            window,
+            cx,
+        ) {
+            return true;
+        }
+        let lanes = &self.tracks.automation_view.devices;
         let Some(state) = self.state.as_ref() else {
             return false;
         };
@@ -189,6 +201,7 @@ impl EditorView {
             {
                 let mut next = points.to_vec();
                 next.remove(grabbed);
+                self.tracks.automation_view.devices.group.span = None;
                 self.tracks.automation_view.devices.range = None;
                 self.tracks.automation_view.devices.selected = None;
                 self.commit_device_automation(target, next, cx);
@@ -222,6 +235,7 @@ impl EditorView {
             {
                 return false;
             }
+            self.tracks.automation_view.devices.group.span = None;
             self.tracks.automation_view.devices.range = None;
             self.tracks.automation_view.devices.selected = Some(selection);
             self.tracks.automation_view.devices.draft = Some(Draft {
@@ -271,6 +285,7 @@ impl EditorView {
                 ) {
                     return false;
                 }
+                self.tracks.automation_view.devices.group.span = None;
                 self.tracks.automation_view.devices.range = None;
                 self.tracks.automation_view.devices.curve_draft = Some(CurveDraft {
                     target,
@@ -319,6 +334,7 @@ impl EditorView {
             {
                 return false;
             }
+            self.tracks.automation_view.devices.group.span = None;
             self.tracks.automation_view.devices.range = None;
             self.tracks.automation_view.devices.selected =
                 Some(Selection::one(target, initial_key));
@@ -361,6 +377,7 @@ impl EditorView {
                 anchor: beat,
                 base: previous,
                 base_range: previous_range,
+                base_span: self.tracks.automation_view.devices.group.span.take(),
                 base_cursor,
                 viewport,
                 rect,
@@ -462,6 +479,7 @@ impl EditorView {
                     {
                         lanes.selected = marquee.base;
                         lanes.range = marquee.base_range;
+                        lanes.group.span = marquee.base_span;
                         view.interaction.edit_cursor = marquee.base_cursor;
                         changed = true;
                     }
@@ -559,7 +577,7 @@ impl EditorView {
             .as_ref()
             .is_some_and(|marquee| marquee.target == target)
         {
-            self.move_device_automation_marquee(pos[0], free);
+            self.move_device_automation_marquee(pos, free);
             if released {
                 self.tracks.automation_view.devices.marquee = None;
             }

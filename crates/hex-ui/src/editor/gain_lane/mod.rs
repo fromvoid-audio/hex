@@ -56,6 +56,8 @@ pub(super) struct MarqueeDraft {
     pub(super) mode: hex_widgets::MarqueeMode,
     pub(super) base_selection: Vec<BeatTime>,
     pub(super) base_primary: Option<BeatTime>,
+    pub(super) inline: bool,
+    pub(super) base_span: Option<super::device_automation::group::Span>,
     pub(super) explicit: bool,
 }
 #[derive(Clone, Debug)]
@@ -411,6 +413,7 @@ impl EditorView {
                 binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
             });
         let marquee_cancelled = if let Some(marquee) = self.tracks.gain_lane.marquee.take() {
+            self.tracks.automation_view.devices.group.span = marquee.base_span;
             self.tracks
                 .gain_lane
                 .set_selection(marquee.base_selection, marquee.base_primary);
@@ -709,7 +712,7 @@ pub(super) fn gain_display_position(gain: f32) -> f32 {
         .unwrap_or((clamped / 2.0) as f32)
 }
 
-fn gain_from_display_position(display: f32) -> f32 {
+pub(super) fn gain_from_display_position(display: f32) -> f32 {
     if !display.is_finite() {
         return 0.0;
     }
