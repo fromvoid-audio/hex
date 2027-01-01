@@ -13,6 +13,7 @@ mod content;
 mod file_copy;
 mod file_move;
 mod library_items;
+mod library_preview;
 pub(super) use library_items::LibraryDrag;
 mod file_name;
 mod folders;
@@ -373,6 +374,7 @@ pub(super) struct BrowserState {
     project_mix: Option<audition::ProjectMix>,
     expansion: Option<project_tracks::Expansion>,
     library_targets: Vec<(gpui::Bounds<gpui::Pixels>, PathBuf)>,
+    pub(super) saved_clip: Option<LibraryDrag>,
     pub(super) saved_line: std::rc::Weak<Cell<Option<f32>>>,
     listing: Option<DirectoryListing>,
     loading: bool,
@@ -510,6 +512,7 @@ impl BrowserState {
             project_folder_scan: None,
             project_mix: None,
             expansion: None,
+            saved_clip: Default::default(),
             saved_line: Default::default(),
             library_targets: Vec::new(),
             listing: None,
