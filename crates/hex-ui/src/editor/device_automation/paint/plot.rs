@@ -18,6 +18,16 @@ pub(super) fn plot(
     cx: &mut Context<EditorView>,
 ) -> gpui::Stateful<Div> {
     let target = entry.target;
+    // At minimum track height only eight pixels remain below the clip header.
+    // Keep one pixel of padding there instead of consuming the entire range.
+    let inset = if main
+        && matches!(target.owner, Owner::Track(track)
+        if view.track_body_height(track) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT)
+    {
+        1.0
+    } else {
+        4.0
+    };
     // The paint closure re-borrows the displayed lane at paint time, so render
     // neither copies nor traverses its points (#4097).
     let dotted = recorded_spans(&state.project, target).is_empty()
@@ -63,11 +73,14 @@ pub(super) fn plot(
             canvas(
                 |_, _, _| (),
                 move |bounds: Bounds<Pixels>, _, window, cx| {
+                    // The shared value mapping insets its input by four pixels.
+                    // Adjust only that input, leaving the hit mask at the actual bounds.
+                    let extra = 4.0 - inset;
                     let rect = [
                         f32::from(bounds.origin.x),
-                        f32::from(bounds.origin.y),
+                        f32::from(bounds.origin.y) - extra,
                         f32::from(bounds.size.width),
-                        f32::from(bounds.size.height),
+                        f32::from(bounds.size.height) + 2.0 * extra,
                     ];
                     if rect[2] <= 0.0 || rect[3] <= 0.0 {
                         return;
@@ -825,15 +838,15 @@ pub(super) fn plot(
             .absolute()
             .inset_0(),
         )
-        // Unpainted locator inside the same 4 px insets as the dotted stroke.
+        // Unpainted locator inside the same insets as the dotted stroke.
         .when(dotted, |plot| {
             plot.child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
-                    .top(px(4.0))
-                    .bottom(px(4.0))
+                    .top(px(inset))
+                    .bottom(px(inset))
                     .child(
                         div()
                             .absolute()
