@@ -423,7 +423,15 @@ impl EditorView {
             .flex()
             .flex_col()
             .child(row)
-            .child(rows);
+            .child(rows)
+            .children(crate::editor::gain_lane::row(
+                self,
+                state,
+                track_id,
+                viewport,
+                std::rc::Rc::clone(grid),
+                cx,
+            ));
         self.decorate_focused_track_row(track_index, track_id, scale_factor, row)
     }
 }

@@ -1,0 +1,365 @@
+//! A callback-owned index of confirmed MIDI events. Allocate and retire on
+//! control. A speculative render borrows an immutable window on the index.
+//! Playback in a different block partition never consumes or rewinds a cursor.
+use super::{AcceptedMidiNote, MidiCaptureEvent, MidiCaptureSource};
+use crate::{Invalid, SessionClockAnchor};
+use hex_project::{
+    BeatTime, MAX_NOTE_EXPRESSION_POINTS, NoteExpression, NoteExpressionPoint, ResolvedInputGrid,
+    TempoMap,
+};
+use std::ops::Range;
+
+/// The capture contract permits 16,384 onsets and 320 concurrently held gates.
+pub const MAX_GATES: usize = 16_384;
+const MAX_HELD: usize = 320;
+const CAPACITY: Invalid = Invalid("console midi replay capacity reached");
+const CLOCK: Invalid = Invalid("console midi replay clock is invalid");
+
+struct Held {
+    source: MidiCaptureSource,
+    occurrence: u64,
+    index: usize,
+    clamped: bool,
+}
+struct Note {
+    frame: u64,
+    raw: u64,
+    snapped: u64,
+    duration: Option<u64>,
+    pitch: u8,
+    velocity: u8,
+    channel: u8,
+    point_count: usize,
+}
+
+/// One recording. The input grid and clock are captured at preparation and
+/// cannot be affected by an edit between the last note and the first repeat.
+pub struct Replay {
+    tempo: TempoMap,
+    anchor: Option<SessionClockAnchor>,
+    grid: ResolvedInputGrid,
+    notes: Vec<Note>,
+    held: Vec<Held>,
+    points: Box<[[NoteExpressionPoint; MAX_NOTE_EXPRESSION_POINTS]]>,
+    previous: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gate<'a> {
+    /// Index in this recording only. The instrument allocates its own voice.
+    pub index: usize,
+    /// Half-open offsets from the loop start, in raw musical beats.
+    pub start: u64,
+    pub end: u64,
+    pub pitch: u8,
+    pub velocity: u8,
+    pub channel: u8,
+    /// Offsets are relative to the onset, and retain simultaneous controllers.
+    pub points: &'a [NoteExpressionPoint],
+}
+
+#[derive(Clone, Copy)]
+pub struct Window<'a> {
+    replay: &'a Replay,
+    first_gate: usize,
+    past_last_gate: usize,
+    start: u64,
+    last: u64,
+    end: u64,
+}
+
+impl Replay {
+    /// Reserve one fixed slice per note, so simultaneous MPE gestures never
+    /// compete for a queue slot needed by an unrelated release.
+    pub fn prepare(
+        tempo: TempoMap,
+        anchor: Option<SessionClockAnchor>,
+        grid: ResolvedInputGrid,
+    ) -> Result<Self, Invalid> {
+        let mut notes = Vec::new();
+        notes.try_reserve_exact(MAX_GATES).map_err(|_| CAPACITY)?;
+        let mut held = Vec::new();
+        held.try_reserve_exact(MAX_HELD).map_err(|_| CAPACITY)?;
+        let mut points = Vec::new();
+        points.try_reserve_exact(MAX_GATES).map_err(|_| CAPACITY)?;
+        points.resize(
+            MAX_GATES,
+            [NoteExpressionPoint {
+                offset: BeatTime::ZERO,
+                pitch_offset_cents: 0,
+                timbre: 0,
+                pressure: 0,
+            }; MAX_NOTE_EXPRESSION_POINTS],
+        );
+        Ok(Self {
+            tempo,
+            anchor,
+            grid,
+            notes,
+            held,
+            points: points.into_boxed_slice(),
+            previous: None,
+        })
+    }
+
+    fn beat(&self, frame: u64) -> Result<u64, Invalid> {
+        let raw = self.tempo.frame_to_beat(frame).map_err(|_| CLOCK)?.raw();
+        let Some(a) = self.anchor else { return Ok(raw) };
+        u64::try_from(i128::from(raw) + i128::from(a.old_beat.raw()) - i128::from(a.new_beat.raw()))
+            .map_err(|_| CLOCK)
+    }
+
+    fn frame(&self, raw: u64) -> Result<u64, Invalid> {
+        let base = match self.anchor {
+            None => raw,
+            Some(a) => u64::try_from(
+                i128::from(raw) + i128::from(a.new_beat.raw()) - i128::from(a.old_beat.raw()),
+            )
+            .map_err(|_| CLOCK)?,
+        };
+        self.tempo
+            .beat_to_frame(BeatTime::from_raw(base))
+            .map_err(|_| CLOCK)
+    }
+
+    /// Append the same delivered and compensated event forwarded to the editor.
+    /// The caller identifies a preroll onset clamped to the first audible frame.
+    /// At most MAX_HELD active identities are searched, regardless of take length.
+    pub fn record(
+        &mut self,
+        accepted: AcceptedMidiNote,
+        frame: u64,
+        clamped: bool,
+    ) -> Result<(), Invalid> {
+        let AcceptedMidiNote {
+            source,
+            occurrence_id,
+            performance_frame,
+            event,
+        } = accepted;
+        if occurrence_id == 0
+            || self
+                .previous
+                .is_some_and(|(perf, content)| performance_frame < perf || frame < content)
+        {
+            return Err(CLOCK);
+        }
+        let channel = match source {
+            MidiCaptureSource::Computer {
+                key, press_token, ..
+            } if key < 17 && press_token != 0 => 0,
+            MidiCaptureSource::Hardware { channel, .. } if channel < 16 => channel,
+            _ => return Err(Invalid("invalid console midi input identity")),
+        };
+        let held = self
+            .held
+            .iter()
+            .position(|gate| gate.source == source && gate.occurrence == occurrence_id);
+        let raw = self.beat(frame)?;
+        match event {
+            MidiCaptureEvent::On { pitch, velocity } => {
+                if held.is_some() || pitch > 127 || !(1..=127).contains(&velocity) {
+                    return Err(Invalid("invalid or repeated console midi onset"));
+                }
+                if self.notes.len() == MAX_GATES || self.held.len() == MAX_HELD {
+                    return Err(CAPACITY);
+                }
+                let snapped = self
+                    .grid
+                    .snap_beat(&self.tempo, BeatTime::from_raw(raw))
+                    .map_err(|_| CLOCK)?
+                    .raw();
+                if self.notes.last().is_some_and(|note| note.snapped > snapped) {
+                    return Err(CLOCK);
+                }
+                self.held.push(Held {
+                    source,
+                    occurrence: occurrence_id,
+                    index: self.notes.len(),
+                    clamped,
+                });
+                self.notes.push(Note {
+                    frame,
+                    raw,
+                    snapped,
+                    duration: None,
+                    pitch,
+                    velocity,
+                    channel,
+                    point_count: 0,
+                });
+            }
+            MidiCaptureEvent::Off => {
+                // Off for a pre-held or already released voice is not an edit.
+                if let Some(i) = held {
+                    let gate = &self.held[i];
+                    let note = &self.notes[gate.index];
+                    let end = if frame == note.frame && !gate.clamped {
+                        self.beat(frame.checked_add(1).ok_or(CLOCK)?)?
+                    } else {
+                        raw
+                    };
+                    self.notes[gate.index].duration = Some(end.checked_sub(note.raw).ok_or(CLOCK)?);
+                    self.held.swap_remove(i);
+                }
+            }
+            event => {
+                if !matches!(source, MidiCaptureSource::Hardware { .. }) {
+                    return Err(Invalid(
+                        "console per-note expression requires hardware input",
+                    ));
+                }
+                if let Some(i) = held {
+                    self.expression(self.held[i].index, raw, event)?;
+                }
+            }
+        }
+        self.previous = Some((performance_frame, frame));
+        Ok(())
+    }
+
+    fn expression(
+        &mut self,
+        index: usize,
+        raw: u64,
+        event: MidiCaptureEvent,
+    ) -> Result<(), Invalid> {
+        let note = &mut self.notes[index];
+        let row = &mut self.points[index];
+        let offset = BeatTime::from_raw(raw.checked_sub(note.raw).ok_or(CLOCK)?);
+        let prev = &row[..note.point_count];
+        let value = |p: &NoteExpressionPoint| NoteExpression {
+            pitch_offset_cents: p.pitch_offset_cents,
+            timbre: p.timbre,
+            pressure: p.pressure,
+        };
+        let mut state = prev.last().map(value).unwrap_or_default();
+        match event {
+            MidiCaptureEvent::PitchBend { cents } => state.pitch_offset_cents = cents,
+            MidiCaptureEvent::Pressure { value } => state.pressure = value,
+            MidiCaptureEvent::Timbre { value } => state.timbre = value,
+            _ => return Err(Invalid("expected a per-note expression event")),
+        }
+        state
+            .validate()
+            .map_err(|_| Invalid("invalid console midi expression"))?;
+        let mut n = note.point_count;
+        // Match the editor's last-value-wins timestamp and plateau policy.
+        if prev.last().is_some_and(|p| p.offset == offset) {
+            n -= 1;
+        } else if let [.., a, b, c] = prev
+            && value(a) == value(b)
+            && value(b) == value(c)
+        {
+            row[n - 2] = row[n - 1];
+            n -= 1;
+        }
+        let point = row.get_mut(n).ok_or(CAPACITY)?;
+        *point = NoteExpressionPoint {
+            offset,
+            pitch_offset_cents: state.pitch_offset_cents,
+            pressure: state.pressure,
+            timbre: state.timbre,
+        };
+        note.point_count = n + 1;
+        Ok(())
+    }
+
+    /// A queued end can be withdrawn or moved. Never edit the original onsets
+    /// or close a held note just because the renderer examined a candidate end.
+    pub fn window(
+        &self,
+        start: BeatTime,
+        end: BeatTime,
+        end_frame: u64,
+    ) -> Result<Window<'_>, Invalid> {
+        let first = self.frame(start.raw())?;
+        if end <= start || self.frame(end.raw())? != end_frame || first >= end_frame {
+            return Err(CLOCK);
+        }
+        let last = self
+            .beat(end_frame.checked_sub(1).ok_or(CLOCK)?)?
+            .clamp(start.raw(), end.raw() - 1);
+        // Filter by compensated input time before snapping. A held key
+        // belongs only to its attack cell, even across a rounded grid edge.
+        // Leave indices absolute so active voices keep their identities.
+        let first_gate = if self.notes.first().is_some_and(|n| n.frame < first) {
+            self.notes.partition_point(|n| n.frame < first)
+        } else {
+            0
+        };
+        let past_last_gate = if self.notes.last().is_some_and(|n| n.frame >= end_frame) {
+            self.notes.partition_point(|n| n.frame < end_frame)
+        } else {
+            self.notes.len()
+        };
+        Ok(Window {
+            replay: self,
+            first_gate,
+            past_last_gate,
+            start: start.raw(),
+            last,
+            end: end.raw(),
+        })
+    }
+}
+impl<'a> Window<'a> {
+    fn onset(&self, note: &Note) -> u64 {
+        note.snapped.clamp(self.start, self.last) - self.start
+    }
+    pub fn gate(&self, index: usize) -> Option<Gate<'a>> {
+        if !(self.first_gate..self.past_last_gate).contains(&index) {
+            return None;
+        }
+        let note = self.replay.notes.get(index)?;
+        if note.raw >= self.end || note.duration == Some(0) {
+            return None;
+        }
+        let start = self.onset(note);
+        let end = self.end - self.start;
+        let raw = note
+            .duration
+            .unwrap_or_else(|| self.end.saturating_sub(note.raw));
+        let mut end = end.min(start.saturating_add(raw.min(self.end - note.raw)));
+        if end <= start {
+            return None;
+        }
+        // Snapping across a faster tempo seam can collapse a one-frame gate.
+        // Match the editor's one-frame minimum only when both edges coincide.
+        if note.snapped != note.raw {
+            let frame = self.replay.frame(self.start + start).ok()?;
+            if self.replay.frame(self.start + end).ok()? <= frame {
+                end = self
+                    .replay
+                    .beat(frame.checked_add(1)?)
+                    .ok()?
+                    .min(self.end)
+                    .checked_sub(self.start)?;
+            }
+        }
+        let points = &self.replay.points[index][..note.point_count];
+        let count = points.partition_point(|p| p.offset.raw() <= end - start);
+        Some(Gate {
+            index,
+            start,
+            end,
+            pitch: note.pitch,
+            velocity: note.velocity,
+            channel: note.channel,
+            points: &points[..count],
+        })
+    }
+
+    /// Half-open beat lookup costs two binary searches plus the matching gates.
+    /// Repeating a query has no effect on future reads or live keyboard input.
+    pub fn attacks(self, range: Range<u64>) -> impl Iterator<Item = Gate<'a>> {
+        let find = |at| {
+            self.first_gate
+                + self.replay.notes[self.first_gate..self.past_last_gate]
+                    .partition_point(|note| self.onset(note) < at)
+        };
+        (find(range.start)..find(range.end)).filter_map(move |index| self.gate(index))
+    }
+}
+#[cfg(test)]
+mod tests;
