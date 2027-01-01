@@ -380,6 +380,20 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::coincident_automation::contains,
     ),
     SchemaFeature::manifest(
+        "console_audio_periods",
+        crate::CONSOLE_AUDIO_PERIOD_SCHEMA_VERSION,
+        "older schema cannot save console audio periods",
+        |project| {
+            project.session_cells().iter().any(|cell| {
+                matches!(cell.content(), hex_project::SessionCellContent::Audio(clip)
+                if clip.loop_range().and_then(hex_project::SessionAudioLoop::period).is_some())
+            })
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 200 cannot carry console audio periods",
+        },
+    ),
+    SchemaFeature::manifest(
         "console_audio_placements",
         crate::CONSOLE_AUDIO_PLACEMENT_SCHEMA_VERSION,
         "older schema cannot save console audio placements",

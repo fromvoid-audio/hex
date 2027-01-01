@@ -895,3 +895,252 @@ fn callback_stream_projection_refuses_clock_overflow_without_changing_runtime() 
         before
     );
 }
+
+#[test]
+fn recorded_cycles_cross_a_page_on_the_same_sample_as_resident_playback() {
+    struct Checked {
+        pcm: Vec<Frame>,
+        ready: [bool; 2],
+        visited: [bool; 2],
+        missing: Option<u64>,
+        requested: Option<u64>,
+    }
+    impl MediaPages for Checked {
+        fn page(&mut self, _: StreamSourceKey, page: u64) -> Option<BorrowedMediaPage<'_>> {
+            let i = page as usize;
+            assert!(self.ready[i], "source page {i} was not predicted");
+            self.visited[i] = true;
+            if self.missing == Some(page) {
+                return None;
+            }
+            Some(BorrowedMediaPage {
+                page_index: page,
+                frames: &self.pcm[i * 4096..(i + 1) * 4096],
+            })
+        }
+        fn request_page(&mut self, _: StreamSourceKey, index: u64) {
+            assert_eq!(self.missing, Some(index));
+            self.requested = Some(index);
+        }
+    }
+    let mut snapshot = audio_project(1, 30, 4).snapshot();
+    let SessionCellContentSnapshot::Audio(clip) = &mut snapshot.session.cells[0].content else {
+        panic!("fixture")
+    };
+    // At 120 BPM the source and output differ by half a frame per cycle.
+    let period = BeatTime::from_ratio(59, 48_000).unwrap();
+    clip.source_start = 4094;
+    clip.source_end = 4094 + 29;
+    clip.loop_range = Some(
+        hex_project::SessionAudioLoop::new(clip.source_start, clip.source_end)
+            .unwrap()
+            .with_period(period)
+            .unwrap(),
+    );
+    snapshot.assets[0].source_frames = 8192;
+    snapshot.assets[0].playback_frames = 8192;
+    snapshot.loop_region = Some(LoopRegion::new(0, 97, true).unwrap());
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let mut pcm = vec![[0.0; 2]; 8192];
+    for (i, p) in pcm[4094..4094 + 29].iter_mut().enumerate() {
+        let angle = i as f32 * std::f32::consts::TAU / 29.;
+        *p = [angle.cos() * 0.5, angle.sin() * 0.5];
+    }
+    for compensated in [false, true] {
+        let mut editor = Editor::new(project.clone(), 16).unwrap();
+        if compensated {
+            let Created::Track(track) = editor
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: "delayed".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            let state = crate::default_native_device_state_for_class(
+                crate::NativeDeviceClass::Effect,
+                hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
+            )
+            .unwrap();
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                }))
+                .unwrap();
+        }
+        let project = editor.project();
+        let mut reference = None;
+        for streamed in [false, true] {
+            let media = project
+                .assets()
+                .map(|asset| {
+                    let audio = if asset.id().value() != 4 {
+                        PreparedAudioSource::Resident(
+                            crate::Audio::new(48_000, vec![[0.0; 2]; 32]).unwrap(),
+                        )
+                    } else if streamed {
+                        PreparedAudioSource::Streamed(Arc::new(
+                            StreamedSourceMetadata::new(
+                                StreamSourceKey::new(23, asset.id()),
+                                48_000,
+                                48_000,
+                                8192,
+                                8192,
+                                asset.conversion_version(),
+                                [1; 32],
+                            )
+                            .unwrap(),
+                        ))
+                    } else {
+                        PreparedAudioSource::Resident(
+                            crate::Audio::new(48_000, pcm.clone()).unwrap(),
+                        )
+                    };
+                    (asset.id(), audio)
+                })
+                .collect();
+            let revision = Arc::new(
+                PreparedRevision::prepare_with_prepared_audio_sources(
+                    project,
+                    &media,
+                    23,
+                    Arc::new(hex_devices::SineTable::new()),
+                    None,
+                )
+                .unwrap(),
+            );
+            let latency = revision.arrangement().main_latency_frames() as usize;
+            assert_eq!(latency > 0, compensated);
+            let cell = &revision.session().audio_clips()[0];
+            let (clip, track) = (cell.id, cell.track);
+            if let PreparedAudioSource::Streamed(source) = cell.source() {
+                let cycle = crate::session_playback::recording_clock::AudioCycle::at(
+                    revision.session().timing(),
+                    BeatTime::ZERO,
+                    period,
+                    4094..4123,
+                    0,
+                )
+                .unwrap();
+                let mut pages = Checked {
+                    pcm: pcm.clone(),
+                    ready: [true; 2],
+                    visited: [false; 2],
+                    missing: Some(1),
+                    requested: None,
+                };
+                // At sample one the centre is in page zero but interpolation also needs page one.
+                assert_eq!(
+                    crate::streamed_span::read_recorded_sample(
+                        source,
+                        &mut pages,
+                        1,
+                        Some(cycle),
+                        4094,
+                        1.0
+                    ),
+                    None
+                );
+                assert_eq!(pages.requested, Some(1));
+                pages.missing = None;
+                assert!(
+                    crate::streamed_span::read_recorded_sample(
+                        source,
+                        &mut pages,
+                        1,
+                        Some(cycle),
+                        4094,
+                        1.0
+                    )
+                    .is_some()
+                );
+            }
+            for block in [1, 37, 128] {
+                let mut playback = Playback::from_prepared(Arc::clone(&revision));
+                playback
+                    .try_apply_action(PlaybackAction::Session(
+                        SessionPlaybackCommand::LaunchClip {
+                            clip,
+                            quantization: LaunchQuantization::Immediate,
+                        },
+                    ))
+                    .unwrap();
+                playback
+                    .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
+                    .unwrap();
+                let mut pages = Checked {
+                    pcm: pcm.clone(),
+                    ready: [false; 2],
+                    visited: [false; 2],
+                    missing: None,
+                    requested: None,
+                };
+                let mut out = vec![[0.; 2]; 600 + latency];
+                let (body, release) = out.split_at_mut(356);
+                for (stop, part) in [(false, body), (true, release)] {
+                    if stop {
+                        playback
+                            .try_apply_action(PlaybackAction::Session(
+                                SessionPlaybackCommand::StopTrack {
+                                    track,
+                                    quantization: LaunchQuantization::Immediate,
+                                },
+                            ))
+                            .unwrap();
+                    }
+                    for chunk in part.chunks_mut(block) {
+                        pages.ready = [false; 2];
+                        if streamed {
+                            playback
+                                .visit_current_stream_quantum_at(
+                                    0,
+                                    chunk.len(),
+                                    None,
+                                    false,
+                                    &mut |row| {
+                                        pages.ready[row.page_index as usize] = true;
+                                        Ok(())
+                                    },
+                                )
+                                .unwrap();
+                        }
+                        playback.render_with_pages(chunk, &mut pages).unwrap();
+                    }
+                }
+                if streamed {
+                    assert_eq!(pages.visited, [true; 2]);
+                }
+                assert!(out[..latency].iter().all(|sample| *sample == [0.; 2]));
+                let out = &out[latency..];
+                for index in 0..12 {
+                    let beat = BeatTime::from_raw(index * period.raw());
+                    let start = project.tempo_map().beat_to_frame(beat).unwrap() as usize;
+                    let end = project
+                        .tempo_map()
+                        .beat_to_frame(BeatTime::from_raw(beat.raw() + period.raw()))
+                        .unwrap() as usize;
+                    assert_eq!(
+                        out[start],
+                        [0.5, 0.0],
+                        "cycle {index}, frame {start}, {streamed}, block {block}"
+                    );
+                    for (i, sample) in out[start..end].iter().enumerate() {
+                        let angle = i as f32 * std::f32::consts::TAU / (end - start) as f32;
+                        assert!(
+                            (sample[0] - 0.5 * angle.cos()).abs() < 0.0002
+                                && (sample[1] - 0.5 * angle.sin()).abs() < 0.0002,
+                            "phase at cycle {index}, offset {i}, {sample:?}"
+                        );
+                    }
+                }
+                if let Some(expected) = &reference {
+                    assert_eq!(out, expected);
+                } else {
+                    reference = Some(out.to_vec());
+                }
+            }
+        }
+    }
+}
