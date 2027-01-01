@@ -1015,6 +1015,15 @@ fn recorded_cycles_cross_a_page_on_the_same_sample_as_resident_playback() {
             assert_eq!(latency > 0, compensated);
             let cell = &revision.session().audio_clips()[0];
             let (clip, track) = (cell.id, cell.track);
+            let recorded = project.session_audio_clip(clip).unwrap();
+            assert_eq!(
+                revision.recorded_audio_frame(recorded, 0, 295, None),
+                Some(4094)
+            );
+            assert_eq!(
+                revision.recorded_audio_frame(recorded, 0, 294, None),
+                Some(4122)
+            );
             if let PreparedAudioSource::Streamed(source) = cell.source() {
                 let cycle = crate::session_playback::recording_clock::AudioCycle::at(
                     revision.session().timing(),
