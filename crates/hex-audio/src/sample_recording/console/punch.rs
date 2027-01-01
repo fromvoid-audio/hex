@@ -37,7 +37,7 @@ impl Control {
     }
 
     pub(crate) fn console_punch(&self) -> Option<(u64, u64)> {
-        self.console.active.as_ref()?.punch()
+        self.console.active.as_ref()?.current_punch()
     }
 
     pub(crate) fn pending_punch(&self) -> Option<u64> {

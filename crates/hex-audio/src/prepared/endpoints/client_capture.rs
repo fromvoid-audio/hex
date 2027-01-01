@@ -89,6 +89,26 @@ impl Client {
         self.endpoints.owner_ref()?.sample_recording.pending_punch()
     }
 
+    /// Identity of the current foreground reservation on this output.
+    pub fn console_recording_cell(&self) -> Option<hex_engine::session_playback::RecordedCell> {
+        self.endpoints.owner_ref()?.sample_recording.console_cell()
+    }
+
+    /// Keep a ready input open and switch only the destination at the grid.
+    /// The caller validates and reserves the empty project cell before enqueue.
+    pub fn queue_next_console_cell(
+        &mut self,
+        from: hex_engine::session_playback::RecordedCell,
+        scene: u64,
+        grid: hex_engine::LaunchQuantization,
+    ) -> Result<crate::sample_recording::ConsoleCut, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .sample_recording
+            .queue_next_cell(from, scene, grid)
+    }
+
     pub fn queue_console_finish(
         &self,
         grid: hex_engine::LaunchQuantization,
