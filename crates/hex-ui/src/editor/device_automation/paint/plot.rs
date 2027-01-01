@@ -161,6 +161,9 @@ pub(super) fn plot(
                         ));
                     };
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
+                    let lane = group::Lane::Device(target);
+                    lanes.group.register(lane, hit_bounds);
+                    let grouped = lanes.group.range(lane);
                     let all_points = lanes.points_ref(&project, target);
                     let active_transform = lanes
                         .transform_draft
@@ -190,7 +193,9 @@ pub(super) fn plot(
                                         x: f32::from(position.x),
                                         y: f32::from(position.y),
                                         step: value.outgoing == AutomationInterpolation::Step,
-                                        selected: selected.is_some_and(|selected| {
+                                        selected: grouped.is_some_and(|(start, end)| {
+                                            start <= value.beat && value.beat < end
+                                        }) || selected.is_some_and(|selected| {
                                             selected.contains(
                                                 target,
                                                 PointKey::at(all_points, first_index + index),
@@ -214,7 +219,9 @@ pub(super) fn plot(
                                         y: f32::from(position.y),
                                         step: value.outgoing == AutomationInterpolation::Step,
                                         tension,
-                                        selected: selected.is_some_and(|selected| {
+                                        selected: grouped.is_some_and(|(start, end)| {
+                                            start <= value.beat && value.beat < end
+                                        }) || selected.is_some_and(|selected| {
                                             selected.contains(
                                                 target,
                                                 PointKey::at(all_points, first_index + index),
@@ -465,16 +472,21 @@ pub(super) fn plot(
                         let active_range = active_transform
                             .map(|draft| draft.active_range)
                             .or_else(|| lanes.range.filter(|range| range.target == target));
-                        if let Some(range) = active_range
-                            && let (Some(start), Some(end)) = (frame(range.start), frame(range.end))
-                            && let Some(mut band) = hex_widgets::Marquee::new([x(start), rect[1]])
+                        if let Some((start, end)) =
+                            grouped.or_else(|| active_range.map(|r| (r.start, r.end)))
+                            && let (Some(start), Some(end)) = (frame(start), frame(end))
                         {
-                            band.update([x(end), rect[1] + rect[3]]);
-                            band.paint(
-                                bounds,
-                                theme::color_in(active_theme, theme::PaletteRole::Secondary),
-                                window,
-                            );
+                            group::paint_band(bounds, x(start), x(end), active_theme, window);
+                            if lanes.marquee.is_none() && view.tracks.gain_lane.marquee.is_none() {
+                                lanes.group.paint_handles(
+                                    lane,
+                                    bounds,
+                                    [x(start), x(end)],
+                                    window,
+                                    entity.entity_id(),
+                                    active_theme,
+                                );
+                            }
                         }
                         let mouse = window.mouse_position();
                         let pos = [f32::from(mouse.x), f32::from(mouse.y)];
@@ -778,6 +790,7 @@ pub(super) fn plot(
                                     {
                                         lanes.selected = Some(Selection::one(target, key));
                                         lanes.range = None;
+                                        lanes.group.span = None;
                                     }
                                     view.focus.focus(window);
                                 }
