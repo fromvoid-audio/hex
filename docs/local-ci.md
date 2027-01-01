@@ -958,7 +958,10 @@ measurements and callback deadline misses fail the run. Review the failing
 log even when the remaining scenarios pass.
 
 The first run and repeat each start a new process. They share the operating
-system's file cache. Each renders 1,000 scene changes at 44.1 kHz with
+system's file cache. Neither receives external read-ahead. Native stream
+setup includes the same best-effort first read as a device open when the
+desktop worker has not completed one. The report includes that setup in
+the process wall time. Each renders 1,000 scene changes at 44.1 kHz with
 128 frames and at 48 kHz with 64 frames. The 24 tracks include a live
 instrument, its print, a simulated interface and streamed and resident
 backing. The callback timer includes the allocation probe. Queue peaks count

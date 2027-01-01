@@ -187,7 +187,7 @@ def measure(command, path, env, record):
 
 
 def read_ahead(image):
-    """Mirror one pass of hex-desktop/src/executable_cache.rs before playback."""
+    """Mirror one pass of hex-audio/src/executable_cache.rs before playback."""
     size = 0
     limit = 128 * 1024**2
     with image.open("rb") as stream:
