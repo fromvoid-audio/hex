@@ -1437,10 +1437,21 @@ fn library_clip_moves_in_its_own_clock_and_preserves_a_used_destination() {
             &std::env::temp_dir(),
         )
         .unwrap();
+    let tempo = editor.project().tempo_map();
+    let crate::ClipGroupContent::Midi(preview) = saved
+        .library_clip_for_tempo(tempo)
+        .unwrap()
+        .at_library_beat(start, tempo)
+        .unwrap()
+    else {
+        panic!("wrong preview kind")
+    };
     library_drop(&mut editor, &saved, Some(other), Some(start)).unwrap();
     let row = editor.project().track(other).unwrap();
     assert_eq!(row.midi_clips().len(), 1);
     assert_eq!(row.midi_clips()[0].start(), start);
+    assert_eq!(preview.start(), row.midi_clips()[0].start());
+    assert_eq!(preview.length(), row.midi_clips()[0].length());
     assert_eq!(row.instrument(), source.track(other).unwrap().instrument());
     assert!(row.devices().is_empty());
     assert_eq!(editor.project().assets().count(), source.assets().count());
@@ -1453,12 +1464,23 @@ fn library_clip_moves_in_its_own_clock_and_preserves_a_used_destination() {
             &std::env::temp_dir(),
         )
         .unwrap();
+    let tempo = editor.project().tempo_map();
+    let crate::ClipGroupContent::Audio(preview) = saved
+        .library_clip_for_tempo(tempo)
+        .unwrap()
+        .at_library_beat(start, tempo)
+        .unwrap()
+    else {
+        panic!("wrong preview kind")
+    };
     let Created::Tracks { first, .. } =
         library_drop(&mut editor, &saved, None, Some(start)).unwrap()
     else {
         panic!("track")
     };
     let clip = &editor.project().track(first).unwrap().clips()[0];
+    assert_eq!(preview.start(), clip.start());
+    assert_eq!(preview.duration(), clip.duration());
     assert_eq!(
         clip.start(),
         source.tempo_map().beat_to_frame(start).unwrap()
