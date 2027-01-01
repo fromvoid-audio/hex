@@ -71,6 +71,9 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     cursor: u64,
 }
 impl Recorder {
+    pub(super) fn remaining_console_notes(&self) -> u64 {
+        hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(self.console_onsets)
+    }
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
     }
