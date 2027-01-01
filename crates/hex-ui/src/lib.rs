@@ -78,7 +78,7 @@ pub use editor::screenshot_showcase::{
     ScreenshotShowcaseConfig, ScreenshotShowcaseView, open as open_screenshot_showcase,
 };
 pub use editor_backend::{
-    EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState,
+    EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState, EditorShortcut,
     PluginEditorRetirementIssue,
 };
 mod layout;

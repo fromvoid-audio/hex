@@ -137,6 +137,7 @@ impl EditorView {
             return;
         }
         lanes.stamp = Some(stamp);
+        lanes.group.cancel_drag();
         let previous_rows: Vec<_> = lanes.extra.iter().map(|entry| entry.target.owner).collect();
         if lanes.draft.as_ref().is_some_and(|draft| {
             draft.revision != state.revision
@@ -176,6 +177,7 @@ impl EditorView {
         {
             lanes.selected = marquee.base;
             lanes.range = marquee.base_range;
+            lanes.group.span = marquee.base_span;
         }
         for entries in [&mut lanes.main, &mut lanes.extra, &mut lanes.known] {
             entries.retain_mut(|entry| {
@@ -188,6 +190,14 @@ impl EditorView {
             });
         }
         lanes.sync_authored(&state.project, self.project_generation);
+        if lanes
+            .group
+            .span
+            .as_ref()
+            .is_some_and(|s| !s.current(&state.project, self.project_generation))
+        {
+            lanes.group.span = None;
+        }
         if lanes
             .range
             .is_some_and(|range| lanes.entry(range.target).is_none())
@@ -229,6 +239,14 @@ impl EditorView {
 
     pub(in crate::editor) fn pending_device_automation_matches(&self, request: &Request) -> bool {
         let lanes = &self.tracks.automation_view.devices;
+        if lanes
+            .group
+            .pending
+            .as_ref()
+            .is_some_and(|group| group.matches(request))
+        {
+            return true;
+        }
         if let Some(EditorSubmission::Pending(receipt)) = &lanes.editor_submission
             && receipt.is_queued()
             && let Request::CommitAutomationPass { project_generation, revision, pass } = request
@@ -262,6 +280,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn device_automation_submitted(&mut self) {
+        if let Some(pending) = &mut self.tracks.automation_view.devices.group.pending {
+            pending.receipt.submitted(self.worker_requests_pending);
+        }
         if let Some(EditorSubmission::Pending(receipt)) =
             &mut self.tracks.automation_view.devices.editor_submission
         {
@@ -286,6 +307,7 @@ impl EditorView {
             .take()
             .is_some();
         let lanes = &mut self.tracks.automation_view.devices;
+        let group = lanes.group.pending.take().is_some();
         let editor = matches!(lanes.editor_submission, Some(EditorSubmission::Pending(_)));
         if editor {
             lanes.editor_submission = Some(EditorSubmission::Retained);
@@ -303,9 +325,14 @@ impl EditorView {
             || points
             || editor
             || graph
+            || group
     }
 
     pub(in crate::editor) fn device_automation_complete(&mut self, event: &Event) {
+        self.tracks
+            .automation_view
+            .devices
+            .complete_group(event, self.project_generation);
         if let Some((_, receipt)) = &mut self.recording.console_automation.pending_graph
             && receipt.observe(
                 self.project_generation,
@@ -378,6 +405,7 @@ impl EditorView {
                 })
         {
             if let Some(copy) = pending.cut_clipboard {
+                lanes.group.clipboard = None;
                 lanes.clipboard = Some(copy);
             }
             if let Some(range) = pending.select_range
@@ -396,7 +424,9 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         let lanes = &mut self.tracks.automation_view.devices;
-        let mut changed = lanes.draft.take().is_some() | lanes.curve_draft.take().is_some();
+        let mut changed = lanes.group.cancel_drag()
+            | lanes.draft.take().is_some()
+            | lanes.curve_draft.take().is_some();
         if let Some(draft) = lanes.transform_draft.take() {
             lanes.range = Some(draft.original_range());
             changed = true;
@@ -404,6 +434,7 @@ impl EditorView {
         if let Some(marquee) = lanes.marquee.take() {
             lanes.selected = marquee.base;
             lanes.range = marquee.base_range;
+            lanes.group.span = marquee.base_span;
             changed = true;
         }
         if changed {
@@ -417,6 +448,12 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.tracks.automation_view.devices.group.multiple() {
+            if let Err(reason) = self.edit_group(None) {
+                self.error = Some(reason.into());
+            }
+            return true;
+        }
         let Some(selected) = self.tracks.automation_view.devices.selected.clone() else {
             return false;
         };

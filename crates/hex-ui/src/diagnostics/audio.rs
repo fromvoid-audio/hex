@@ -295,8 +295,13 @@ fn record_audio_backend_event_with_handle(
                 "stage=plugin_parameter_touched source={source:?} binding={binding:?} device={device} parameter={parameter} sequence={sequence}"
             )
         }
-        E::PluginTransportToggle { project_generation } => {
-            format!("stage=plugin_transport_toggle generation={project_generation}")
+        E::PluginEditorShortcut {
+            project_generation,
+            shortcut,
+        } => {
+            format!(
+                "stage=plugin_editor_shortcut generation={project_generation} shortcut={shortcut:?}"
+            )
         }
         E::PluginEditorWindows {
             project_generation,

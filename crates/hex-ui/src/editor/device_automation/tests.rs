@@ -442,6 +442,67 @@ mod native {
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
     use std::sync::Arc;
     #[gpui::test]
+    fn automation_toggle_anchors_visible_selection_before_center(cx: &mut TestAppContext) {
+        let (project, track, device, parameter) = project();
+        let mut model = Editor::new(project, 32).unwrap();
+        for index in 0..16 {
+            model
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: format!("track {index}"),
+                }))
+                .unwrap();
+        }
+        let (mut visual, editor) =
+            crate::editor::track_layout_ui_test::project_window(cx, model.project().clone());
+        editor.update(&mut visual, |view, cx| {
+            let entry = Entry::read(
+                model.project(),
+                view.project_generation,
+                Owner::Track(track),
+                device,
+                DeviceAutomationTarget::Parameter(parameter),
+            )
+            .unwrap();
+            view.tracks
+                .automation_view
+                .devices
+                .replace_main(entry.clone());
+            view.tracks.automation_view.devices.extra.push(entry);
+            view.selected_track = Some(track);
+            view.tracks.scroll.list.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(5.),
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let lane = Box::leak(format!("arrangement-lane-{}", track.value()).into_boxed_str());
+        let before = visual.debug_bounds(lane).unwrap();
+        for enabled in [true, false] {
+            editor.update(&mut visual, |view, cx| {
+                assert!(view.toggle_automation_view(cx))
+            });
+            visual.run_until_parked();
+            let after = visual.debug_bounds(lane).unwrap();
+            assert!(
+                (before.top() - after.top()).abs() <= px(1.),
+                "selected row moved from {before:?} to {after:?}"
+            );
+            if enabled {
+                let name = Box::leak(
+                    format!("automation-plot-{}-1-true", device.value()).into_boxed_str(),
+                );
+                let plot = visual.debug_bounds(name).expect("device preview");
+                assert_eq!(
+                    plot.top() - after.top(),
+                    px(crate::editor::clip_name::CLIP_NAME_HEIGHT)
+                );
+                assert_eq!(plot.bottom(), after.bottom());
+            }
+        }
+    }
+
+    #[gpui::test]
     fn automation_toggle_keeps_the_center_track_in_place(cx: &mut TestAppContext) {
         let (project, track, device, parameter) = project();
         let mut model = Editor::new(project, 32).unwrap();

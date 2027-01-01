@@ -22,9 +22,19 @@ fn wait(
     what: &str,
     done: impl Fn(&EditorView) -> bool,
 ) {
+    wait_with_output(set, cx, what, done, |set| render(set, 64));
+}
+
+fn wait_with_output(
+    set: &mut WorkerUiFixture,
+    cx: &mut TestAppContext,
+    what: &str,
+    done: impl Fn(&EditorView) -> bool,
+    mut output: impl FnMut(&mut WorkerUiFixture),
+) {
     let end = crate::test_wait::hang_deadline();
     loop {
-        render(set, 64);
+        output(set);
         let ready = set.editor.update(cx, |v, cx| {
             v.tick(cx);
             assert!(v.error.is_none(), "{what}: {:?}", v.error);
@@ -923,12 +933,20 @@ fn finish_interface_scene(
             "every cell should be looping before publication"
         );
     });
-    wait(set, cx, "publish interface scene", |v| {
-        !v.edit_pending()
-            && v.recording_cell().is_none()
-            && v.session_grid.cell_joins.is_empty()
-            && v.state.as_ref().unwrap().project.session_cells().len() == expected
-    });
+    // The writer can still be draining a compensated print after every
+    // loop has started. Keep the same device clock through its stop receipt.
+    wait_with_output(
+        set,
+        cx,
+        "publish interface scene",
+        |v| {
+            !v.edit_pending()
+                && v.recording_cell().is_none()
+                && v.session_grid.cell_joins.is_empty()
+                && v.state.as_ref().unwrap().project.session_cells().len() == expected
+        },
+        |set| render_clock(set, &mut offset, 64),
+    );
     editor.read_with(cx, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let routes = v.current_route_snapshot().unwrap();

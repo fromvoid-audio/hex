@@ -184,6 +184,63 @@ impl PairCapture {
     }
 }
 
+/// Timestamped interleaved device packets for the mixed scene test.
+#[cfg(all(test, feature = "allocation-probe"))]
+pub(crate) struct SceneInterface {
+    writer: Writer<cpal::StreamInstant>,
+    capture: Option<PairCapture>,
+    rate: u32,
+}
+
+#[cfg(all(test, feature = "allocation-probe"))]
+impl SceneInterface {
+    pub(crate) fn prepare(rate: u32) -> (Self, Box<MonitorStream>) {
+        let (writer, input, mut feeds) = tests::fixture_at_rate(&[2], true, rate);
+        let stream = MonitorStream::new_on_control(feeds.pop().unwrap(), rate)
+            .ok()
+            .unwrap();
+        (
+            Self {
+                writer,
+                capture: Some(input),
+                rate,
+            },
+            Box::new(stream),
+        )
+    }
+    pub(crate) fn start(mut self, reader: crate::sample_recording::Reader) -> (Self, SceneInput) {
+        let scene = SceneInput::with_origin(
+            self.capture.take().unwrap(),
+            reader,
+            crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+        )
+        .unwrap();
+        (self, scene)
+    }
+    pub(crate) fn submit(&mut self, frame: u64, n: usize) {
+        let mut input = [-0.25; 8 * 256];
+        for pair in input.chunks_exact_mut(8) {
+            pair[4] = 1. / 32.;
+            pair[5] = 1. / 64.;
+        }
+        self.writer
+            .submit(&input[..8 * n], self.clock(frame).playback);
+    }
+    pub(crate) fn clock(&self, frame: u64) -> crate::sample_recording::OutputClock {
+        let rate = u64::from(self.rate);
+        let ns = (frame * 1_000_000_000 + rate / 2) / rate;
+        crate::sample_recording::OutputClock {
+            playback: cpal::StreamInstant::new(1 + ns / 1_000_000_000, (ns % 1_000_000_000) as u32),
+            graph_latency_frames: Some(0),
+            offset_frames: 0,
+            origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
+        }
+    }
+    pub(crate) fn finish(scene: &SceneInput) {
+        scene.finish_input();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,9 +249,17 @@ mod tests {
         pairs: &[u16],
         monitor: bool,
     ) -> (Writer<cpal::StreamInstant>, PairCapture, Vec<InputMonitor>) {
+        fixture_at_rate(pairs, monitor, 48_000)
+    }
+
+    pub(super) fn fixture_at_rate(
+        pairs: &[u16],
+        monitor: bool,
+        rate: u32,
+    ) -> (Writer<cpal::StreamInstant>, PairCapture, Vec<InputMonitor>) {
         let config = InputConfig {
             channels: 8,
-            sample_rate: 48_000,
+            sample_rate: rate,
         };
         let id = format!("{}:test-pairs", cpal::default_host().id())
             .parse()
