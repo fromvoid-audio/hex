@@ -20,6 +20,8 @@ class EditorWindow {
     bool reserve_transport_space=false;
     void (*transport_press_callback)(void*)=nullptr;
     void* transport_press_context=nullptr;
+    void (*solo_key_callback)(void*,EditorShortcut)=nullptr;
+    void* solo_key_context=nullptr;
     bool attached=false,frame_set=false,quarantined=false,app_initialized=false;
 public:
     explicit EditorWindow(pid_t owner):owner(owner) {}
@@ -29,6 +31,7 @@ public:
         discard_prepared_panel();
         detach_application_panel();
         uninstall_transport_space_interception();
+        if(window) window->unused_key_hook=UnusedKeyHook{};
         remove_focus_observer();
     }
     void configure_transport_space(bool reserve,void (*callback)(void*),void* context) {
@@ -39,6 +42,12 @@ public:
             if(reserve_transport_space) install_transport_space_interception();
             else uninstall_transport_space_interception();
         }
+    }
+    // Report the solo keys that the plug-in leaves unused. The plug-in sees them
+    // first because a custom drawn text field cannot be told from other controls.
+    void configure_solo_keys(void (*callback)(void*,EditorShortcut),void* context) {
+        solo_key_callback=callback;
+        solo_key_context=context;
     }
     // Only a fresh interactive insertion opts in. Keep this panel completely
     // separate from visibility, focus and SDK ownership until the open request.
@@ -63,6 +72,7 @@ public:
         detach_application_panel();
         if(quarantined) return false;
         uninstall_transport_space_interception();
+        if(window) window->unused_key_hook=UnusedKeyHook{};
         remove_focus_observer();
         if(!view) return true;
         const bool was_visible=window && [window isVisible];
@@ -144,6 +154,7 @@ public:
         // Register transport-Space interception before view->attached() so our
         // application hook and local monitor precede any plug-in key monitors.
         if(reserve_transport_space) install_transport_space_interception();
+        if(solo_key_callback) window->unused_key_hook={&EditorWindow::handle_unused_key,this};
         const auto frame_result=view->setFrame(frame);
         frame_set=frame_result==kResultOk;
         if(!frame_set && frame_result!=kNotImplemented) return unavailable();
@@ -318,6 +329,14 @@ private:
         if(!self->frame->try_reserve_transport_space(event,&press,false)) return false;
         if(press && self->transport_press_callback)
             self->transport_press_callback(self->transport_press_context);
+        return true;
+    }
+    static bool handle_unused_key(void* context,NSEvent* event) {
+        auto* self=static_cast<EditorWindow*>(context);
+        const auto shortcut=solo_shortcut(event);
+        if(shortcut==EditorShortcut::None || !self->frame || !self->is_open()) return false;
+        if(![event isARepeat] && self->frame->pressed_since_open(event))
+            self->solo_key_callback(self->solo_key_context,shortcut);
         return true;
     }
     void install_transport_space_interception() {
