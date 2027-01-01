@@ -268,13 +268,16 @@ pub struct Cancellation {
     pub(super) cancelled: Arc<AtomicBool>,
 }
 impl Cancellation {
-    /// One editor Space token on the helper-to-parent half of this exact
+    /// One editor shortcut on the helper-to-parent half of this exact
     /// source's socket. The parent-to-helper half remains cancellation only.
-    pub fn take_transport_space_on_control(&self) -> bool {
+    pub fn take_editor_shortcut_on_control(&self) -> Option<crate::EditorShortcut> {
         let mut token = [0];
-        !self.cancelled.load(Ordering::Acquire)
-            && self.stream.as_ref().read(&mut token).ok() == Some(1)
-            && token == [1]
+        if self.cancelled.load(Ordering::Acquire)
+            || self.stream.as_ref().read(&mut token).ok() != Some(1)
+        {
+            return None;
+        }
+        crate::EditorShortcut::from_wire(token[0])
     }
     /// Test-only lifetime observation; never resource provenance or admission.
     /// A weak observer cannot keep the descriptor payload alive.

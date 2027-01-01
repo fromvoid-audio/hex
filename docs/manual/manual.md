@@ -817,6 +817,8 @@ clap effects work too, with **scan clap**. clap instruments and audio units are 
 
 press `space` in a plug-in window to play and stop. you can turn that off under **settings → midi & plug-ins**.
 
+in a vst3 window, `s` and its `shift` and `option` forms solo tracks as in hex, unless the plug-in uses the key itself, for example in a text field.
+
 ## controlling a device from midi
 
 **auto map** links any cc knob on your controller to the control you clicked last. click a parameter, turn the knob, then click another. switch it off from the midi menu in the status bar.

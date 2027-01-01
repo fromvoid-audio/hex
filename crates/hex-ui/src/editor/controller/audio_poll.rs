@@ -294,11 +294,12 @@ impl EditorView {
             };
             crate::diagnostics::record_audio_backend_event(cx, &event);
             match event {
-                crate::EditorAudioEvent::PluginTransportToggle { project_generation } => {
+                crate::EditorAudioEvent::PluginEditorShortcut {
+                    project_generation,
+                    shortcut,
+                } => {
                     if project_generation == self.project_generation {
-                        let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                        self.toggle_mix_playback(None, cx);
-                        changed = true;
+                        changed |= self.handle_plugin_editor_shortcut(shortcut, cx);
                     }
                 }
                 crate::EditorAudioEvent::PluginEditorWindows {
