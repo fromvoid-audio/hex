@@ -224,6 +224,18 @@ impl EditorView {
         {
             self.release_cell_start();
         }
+        if self.session_grid.cell_recording.is_none()
+            && let Some((track, scene)) = self.recording.audio.cell()
+            && let Some(cell) = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.console_limit_finish())
+            && (cell.track, cell.scene) == (track.value(), scene.value())
+        {
+            self.session_grid.cell_recording =
+                Some(self.cell_step((track, scene), Step::Launch(cell)));
+            self.status = "recording limit reached · playing loop".into();
+        }
         let Some(take) = self.session_grid.cell_recording else {
             return false;
         };
