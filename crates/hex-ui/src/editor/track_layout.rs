@@ -61,6 +61,7 @@ pub(super) struct TrackLayout {
     wheel_scroll_start: Option<gpui::ListOffset>,
     generation: u64,
     tracks: Vec<TrackId>,
+    volume_lanes: std::collections::HashSet<TrackId>,
     proposals: ProposalRows,
     proposal_anchors: Vec<Anchor>,
     revision: Option<u64>,

@@ -7,12 +7,17 @@ impl WorkerEvents {
         let Some(audio) = self.audio.as_mut() else {
             return (ResidentPublicationReadiness::NoOutput, false);
         };
-        // A switch and its rebased preview may both have reached the callback
-        // before the editor releases its previous view. Park the terminal edit
-        // before preparing it, using the same FIFO and deadline as the switch.
-        let terminal = matches!(request, Request::DeviceGesture(gesture)
-            if matches!(gesture.phase(), GesturePhase::Commit | GesturePhase::Cancel));
-        let observation_busy = terminal && !audio.resident_observation_available();
+        // Repeated switches, or a switch and its rebased preview, may reach the
+        // callback before the editor releases its previous view. Park the edit
+        // until a view is free instead of refusing it.
+        let needs_observation = match request {
+            Request::DeviceGesture(gesture) => {
+                matches!(gesture.phase(), GesturePhase::Commit | GesturePhase::Cancel)
+            }
+            Request::Edit(command) => crate::service::worker::is_track_switch(command),
+            _ => false,
+        };
+        let observation_busy = needs_observation && !audio.resident_observation_available();
         (audio.resident_publication_readiness(), observation_busy)
     }
     /// Park one edit ahead of the FIFO while the current publication settles.
@@ -310,6 +315,9 @@ impl WorkerEvents {
             }
             self.worker_wake_signal
                 .wait_since(wake_seq, super::super::publication_wait::POLL);
+        }
+        if let Some(queued) = self.postponed_save.next(|| requests.try_recv().ok()) {
+            return Some(queued);
         }
         control_poll(
             self.audio
