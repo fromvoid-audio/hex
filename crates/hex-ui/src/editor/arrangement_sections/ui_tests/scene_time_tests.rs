@@ -306,7 +306,15 @@ fn painted(visual: &mut VisualTestContext) -> Vec<String> {
 fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
     let (mut visual, editor, _) = selected_with_clips(cx, range);
     let (scene, end) = editor.read_with(&visual, |view, _| frames(view, 4, 6));
+    let pattern = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        project.tracks().last().unwrap().id()
+    });
     for command in [
+        Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[pattern]).unwrap(),
+            name: "patterns".into(),
+        }),
         Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: end }),
         Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: scene,
@@ -318,6 +326,31 @@ fn check_one_step(cx: &mut TestAppContext, range: (u64, u64), header: bool) {
             assert!(view.enqueue(Request::Edit(command)));
         });
         settle(&editor, &mut visual);
+    }
+    // The group row draws its own summary, header bars and muted section.
+    let group = editor.update(&mut visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.track(pattern).unwrap().parent_group().unwrap();
+        let range = hex_project::TimeRange::new(vec![group], scene, end).unwrap();
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range,
+                active: false,
+            },
+        ))));
+        group
+    });
+    settle(&editor, &mut visual);
+    let id = group.value();
+    for row in [
+        format!("group-head-top-bar-{id}-0"),
+        format!("group-output-mute-{id}-0"),
+    ] {
+        assert!(
+            visual
+                .debug_bounds(Box::leak(row.into_boxed_str()))
+                .is_some()
+        );
     }
     if header {
         visual.simulate_keystrokes("escape");
