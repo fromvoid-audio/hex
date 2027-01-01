@@ -338,15 +338,16 @@ pub(super) fn exercise_blocked_sampler_keyboard(
     let capacity_started = Instant::now();
     let end = capacity_started + h.wait;
     // Seventeen simultaneously held keys exceed the authored16-voice pool.
+    // S solos, so "none" presses the unused slot in its place.
     // Refusal is visible without resetting the sixteen accepted source voices
     // or allocating. The rejected physical press must not start later.
     for name in [
-        "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
+        "a", "w", "none", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
     ] {
         key(visual, name, false);
     }
     for name in [
-        "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
+        "a", "w", "none", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
     ] {
         key(visual, name, true);
     }
@@ -388,7 +389,7 @@ pub(super) fn exercise_blocked_sampler_keyboard(
             .contains("computer keyboard note refused")
     );
     for name in [
-        "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p",
+        "a", "w", "none", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p",
     ] {
         key(visual, name, false);
     }

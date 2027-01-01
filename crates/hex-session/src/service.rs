@@ -150,6 +150,7 @@ pub use retiring_plugin_editor::{
     RetiringEditorBatch, RetiringEditorCloseBlocker, RetiringEditorEvent, RetiringEditorEventKind,
     RetiringEditorReplayCompletion, RetiringEditorReplayDisposition, RetiringEditorReplayMode,
 };
+mod postponed_save;
 mod project_save;
 pub use project_save::sample_take_root;
 mod recording_barrier;
@@ -287,6 +288,8 @@ mod controller_input_tests;
 mod device_clipboard_tests;
 #[cfg(test)]
 mod midi_recording_tests;
+#[cfg(test)]
+mod postponed_save_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
