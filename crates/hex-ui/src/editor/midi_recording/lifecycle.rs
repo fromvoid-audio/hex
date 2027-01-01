@@ -61,12 +61,14 @@ impl EditorView {
         if let Request::CommitMidiTake { request_id, .. } = request
             && self.midi_editor.recorder.pending_commit == Some(*request_id)
         {
+            self.withdraw_midi_overdub();
             self.midi_editor.recorder.mode = Mode::Ready;
             self.midi_editor.recorder.pending_commit = None;
         }
     }
     pub(in crate::editor) fn midi_service_disconnected(&mut self) {
         self.cancel_scene_loops();
+        self.withdraw_midi_overdub();
         if self.midi_editor.recorder.mode == Mode::Committing {
             self.status = "midi commit outcome unknown · take retained".into();
         }
@@ -338,6 +340,19 @@ impl EditorView {
         self.error = None;
         self.status = "preparing midi recording · waiting for admitted input".into();
     }
+    fn withdraw_midi_overdub(&self) {
+        if let Some(target) = self.midi_editor.recorder.target
+            && matches!(
+                target.capture.route,
+                hex_engine::midi_capture::MidiCaptureRoute::SessionMidi { .. }
+            )
+            && let Some(audio) = &self.audio
+            && audio.control.output_identity() == Some(target.output_identity)
+        {
+            audio.control.cancel_console_overdub(target.capture.take_id);
+        }
+    }
+
     pub(in crate::editor) fn discard_midi_take(&mut self) {
         if matches!(
             self.midi_editor.recorder.mode,
@@ -353,6 +368,7 @@ impl EditorView {
             audio.control.midi_cancel();
         }
         self.cancel_scene_loops();
+        self.withdraw_midi_overdub();
         self.midi_editor.recorder.clear();
         self.status = "midi take discarded".into();
     }
@@ -365,6 +381,18 @@ impl EditorView {
         else {
             return;
         };
+        // An empty take has no replacement graph to retire live playback.
+        // On refusal keep the editable notes for retry without ghost audio.
+        if !completion.accepted
+            || self
+                .midi_editor
+                .recorder
+                .notes
+                .as_ref()
+                .is_none_or(|n| n.is_empty())
+        {
+            self.withdraw_midi_overdub();
+        }
         if completion.accepted {
             self.midi_editor.recorder.clear();
         } else {
