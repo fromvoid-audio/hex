@@ -841,8 +841,7 @@ pub(crate) fn event_range(
     Ok(Created::Clip(result))
 }
 
-/// One captured Shift+D displacement. Audio stays frame-exact and MIDI
-/// stays beat-exact across tempo changes and repeated key presses.
+/// One Shift+D displacement at the current right edge of a placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoopStep {
     Audio { clip: ClipId, frames: u64 },
@@ -858,13 +857,10 @@ impl LoopStep {
 }
 
 impl Project {
-    /// Capture each clip's own initial duration once, ordered by selection ID.
+    /// Resolve one additional cycle per clip, ordered by selection ID.
     pub fn loop_steps(&self, clips: &[ClipId]) -> Result<Vec<LoopStep>, Invalid> {
         if let [clip] = clips {
-            return self
-                .loop_step(*clip)
-                .map(|step| vec![step])
-                .ok_or(Invalid("selected arrangement clip no longer exists"));
+            return self.next_loop_step(*clip).map(|step| vec![step]);
         }
         let selected = crate::clip_selection_edit::selection_ids(clips)?;
         let mut steps = Vec::new();
@@ -873,20 +869,14 @@ impl Project {
             .map_err(|_| Invalid("could not reserve loop steps"))?;
         for track in self.tracks() {
             for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
-                steps.push(LoopStep::Audio {
-                    clip: clip.id(),
-                    frames: clip.duration(),
-                });
+                steps.push(self.audio_loop_step(clip)?);
             }
             for clip in track
                 .midi_clips()
                 .iter()
                 .filter(|c| selected.contains(&c.id()))
             {
-                steps.push(LoopStep::Midi {
-                    clip: clip.id(),
-                    length: clip.length(),
-                });
+                steps.push(Self::midi_loop_step(clip));
             }
         }
         if steps.len() != selected.len() {
@@ -897,17 +887,58 @@ impl Project {
     }
 
     pub fn loop_step(&self, clip: ClipId) -> Option<LoopStep> {
+        self.next_loop_step(clip).ok()
+    }
+
+    fn next_loop_step(&self, clip: ClipId) -> Result<LoopStep, Invalid> {
         if let Some(audio) = self.clip(clip) {
-            Some(LoopStep::Audio {
-                clip,
-                frames: audio.duration(),
-            })
-        } else {
-            Some(LoopStep::Midi {
-                clip,
-                length: self.midi_clip(clip)?.length(),
-            })
+            return self.audio_loop_step(audio);
         }
+        self.midi_clip(clip)
+            .map(Self::midi_loop_step)
+            .ok_or(Invalid("selected arrangement clip no longer exists"))
+    }
+
+    fn midi_loop_step(clip: &MidiClip) -> LoopStep {
+        // RepeatOuterEnd captures the visible span of a source-end one-shot.
+        let length = if !clip.looping()
+            && clip.one_shot_boundary() == crate::MidiOneShotBoundary::SourceEnd
+        {
+            clip.length()
+        } else {
+            BeatTime::from_raw(clip.loop_end().raw() - clip.loop_start().raw())
+        };
+        LoopStep::Midi {
+            clip: clip.id(),
+            length,
+        }
+    }
+
+    fn audio_loop_step(&self, clip: &crate::Clip) -> Result<LoopStep, Invalid> {
+        // Use the same cycle and destination clock as the Arrangement. A beat
+        // after a tempo change may span a different number of frames.
+        let tempo = self.tempo_map();
+        let next = if let Some(repeats) = clip.repeat_cycles(tempo)? {
+            let elapsed = repeats.cycles().elapsed_with_next_repeat();
+            u64::try_from(repeats.frame_at_elapsed(elapsed)?)
+                .map_err(|_| Invalid("audio repeat exceeds timeline"))?
+        } else {
+            let view = crate::AudioViewProjection::new(clip, tempo)?;
+            let elapsed = view
+                .elapsed_at_frame(view.outer_frame_bounds().1)?
+                .checked_add(view.repeat_period())
+                .ok_or(Invalid("audio repeat exceeds timeline"))?;
+            view.frame_at_elapsed(elapsed)?
+        };
+        let frames = next
+            .checked_sub(clip.start())
+            .and_then(|length| length.checked_sub(clip.duration()))
+            .filter(|n| *n > 0)
+            .ok_or(Invalid("audio repeat needs at least one frame"))?;
+        Ok(LoopStep::Audio {
+            clip: clip.id(),
+            frames,
+        })
     }
 
     pub fn duplicate_as_loop(&self, step: LoopStep) -> Result<crate::Command, Invalid> {
@@ -1248,6 +1279,57 @@ pub(crate) fn time_range(
 mod tests {
     use super::*;
     use crate::{BeatTime, Command, Editor};
+
+    #[test]
+    fn repeat_step_uses_one_musical_cycle_at_the_current_right_edge() {
+        use crate::{ClipCommand, Tempo, TrackCommand, WarpMode};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: "beat".into(),
+                path: "beat.wav".into(),
+                sample_rate: 48_000,
+                frames: 24_000,
+            }))
+            .unwrap()
+        else {
+            panic!("imported beat")
+        };
+        let project = editor.project();
+        let settings = crate::default_audio_warp(
+            project.clip(clip).unwrap(),
+            project.tempo_map(),
+            WarpMode::RePitch,
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::SetTempoPoint {
+                beat: BeatTime::ONE,
+                tempo: Tempo::new(60_000_000).unwrap(),
+            }))
+            .unwrap();
+        for end in [72_000, 120_000] {
+            let project = editor.project();
+            let step = project.loop_step(clip).unwrap();
+            assert_eq!(
+                step,
+                LoopStep::Audio {
+                    clip,
+                    frames: 48_000
+                }
+            );
+            editor
+                .execute(project.duplicate_as_loop(step).unwrap())
+                .unwrap();
+            assert_eq!(editor.project().clip(clip).unwrap().duration(), end);
+        }
+    }
 
     #[test]
     fn group_rejects_empty_duplicate_and_unknown_selections() {
