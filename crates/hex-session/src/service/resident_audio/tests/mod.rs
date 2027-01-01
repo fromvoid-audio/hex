@@ -4,6 +4,7 @@ mod fence_tests;
 mod import_reuse_tests;
 mod modulation_edit_tests;
 mod native_automation_recording;
+mod overdub;
 mod plugin_effect_tests;
 mod retained_open_tests;
 mod source_binding_tests;
@@ -1242,8 +1243,7 @@ fn project_sample_placement_publishes_or_refuses_before_commit() {
 // Exercise the real default-stack canonical worker: factories and Playback are constructed
 // there, never in an enlarged fixture thread or UI event. Final publication refusal must
 // preserve the prior authoring/history state while the old private pending owner survives.
-#[test]
-fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
+fn offline_service() -> (Service, Arc<Observed>) {
     let observed = Arc::new(Observed::default());
     // One old pending owner and one candidate use the existing graph ceiling, as the
     // production policy does per runtime role. This fixture's former 20 MB reservation could
@@ -1274,6 +1274,12 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
         },
     )
     .unwrap();
+    (service, observed)
+}
+
+#[test]
+fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
+    let (service, observed) = offline_service();
     let receive = || {
         service
             .events

@@ -37,6 +37,47 @@ pub fn finish_take_with_expression(
     finish_ordered_take(project, binding, notes, expressions, None, stop_frame)
 }
 
+/// A worker admission keeps the original request and receipt together even
+/// when several passes accumulated before the editor could submit them.
+pub(crate) enum MidiTakeEdit {
+    Single(Command),
+    Overdub {
+        clip: ClipId,
+        passes: Vec<CapturedNoteBatch>,
+    },
+}
+
+pub(crate) fn finish_worker_take(
+    project: &Project,
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    author_order: Option<&MidiAuthorOrder>,
+    stop_frame: u64,
+) -> Result<Option<MidiTakeEdit>, &'static str> {
+    if stop_frame > binding.end_frame()
+        && let Some(overdub) = binding.overdub(hex_project::Editor::MAX_OVERDUB_PASSES)?
+    {
+        if author_order.is_some() {
+            return Err("console overdub requires performance order");
+        }
+        let passes = overdub.layers(project, notes, expressions, stop_frame)?;
+        return Ok((!passes.is_empty()).then_some(MidiTakeEdit::Overdub {
+            clip: overdub.clip(),
+            passes,
+        }));
+    }
+    finish_ordered_take(
+        project,
+        binding,
+        notes,
+        expressions,
+        author_order,
+        stop_frame,
+    )
+    .map(|edit| edit.map(MidiTakeEdit::Single))
+}
+
 pub(crate) fn finish_ordered_take(
     project: &Project,
     binding: &MidiTakeBinding,

@@ -629,7 +629,7 @@ impl Session {
         // canonical publication can be rebuilt from this same prepared owner.
         let retryable_source = matches!(
             &transition,
-            Transition::History { .. } | Transition::Command(_)
+            Transition::History { .. } | Transition::Command(_) | Transition::MidiOverdub { .. }
         );
         let mut source_confirmation = Duration::ZERO;
         let mut prepare = |source: &Project, project: &Project| {
@@ -813,6 +813,10 @@ impl Session {
             Ok(snapshot)
         };
         let result = match transition {
+            Transition::MidiOverdub { clip, passes } => self
+                .editor
+                .execute_midi_overdub_prepared(clip, passes, prepare)
+                .map(Some),
             Transition::AutomationPass(commands) => {
                 let source = self.editor.project_arc();
                 self.editor
