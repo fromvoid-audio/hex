@@ -3,13 +3,15 @@
 use super::*;
 use crate::input_devices::InputFormat;
 
+mod setup;
+pub use setup::{PreparedSceneInput, SceneInputSetup, check_scene_input, spawn_scene_input_setup};
 mod scene;
 pub use scene::SceneInput;
 
 pub const MAX_INPUT_PAIRS: usize = 4;
 const MAX_CHANNELS: u16 = 32;
 
-fn valid_layout(config: InputConfig, pairs: &[u16]) -> bool {
+pub(super) fn valid_layout(config: InputConfig, pairs: &[u16]) -> bool {
     hex_lattice_contract::is_supported_device_sample_rate(config.sample_rate)
         && (2..=MAX_CHANNELS).contains(&config.channels)
         && (1..=MAX_INPUT_PAIRS).contains(&pairs.len())
@@ -66,7 +68,7 @@ impl PairCapture {
         })
     }
 
-    fn prepare(
+    pub(super) fn prepare(
         id: InputDeviceId,
         config: InputConfig,
         pairs: &[u16],
@@ -219,6 +221,51 @@ mod tests {
         (writer, reader, feeds)
     }
 
+    #[test]
+    fn scene_setup_withholds_opening_or_failed_owners_until_the_device_is_ready() {
+        use std::sync::mpsc::TryRecvError;
+        for outcome in [READY, FINISHED, STOPPING] {
+            let config = InputConfig {
+                channels: 8,
+                sample_rate: 48000,
+            };
+            let id = format!("{}:test-setup", cpal::default_host().id())
+                .parse()
+                .unwrap();
+            let (capture, _) = PairCapture::prepare(id, config, &[0, 2], false, |shared, _| {
+                Ok(CaptureWorker {
+                    shared,
+                    handle: thread::spawn(|| {}),
+                    error: mpsc::sync_channel(1).1,
+                })
+            })
+            .unwrap();
+            let shared = Arc::clone(&capture.worker.shared);
+            let mut job = SceneInputSetup::prepared(PreparedSceneInput {
+                input: capture,
+                monitors: vec![None, None],
+            });
+            assert!(
+                matches!(job.try_recv(), Err(TryRecvError::Empty)),
+                "a successful open request is not a ready input"
+            );
+            if outcome == STOPPING {
+                drop(job);
+                assert!(shared.stop.load(Acquire));
+                continue;
+            }
+            shared.terminal.store(OPEN_FAILED + 1, Release);
+            shared.phase.store(outcome, Release);
+            let result = job.try_recv().unwrap();
+            if outcome == READY {
+                let input = result.unwrap().input;
+                assert_eq!(input.phase(), InputPhase::Ready);
+                assert!(input.start_on_control());
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
     #[test]
     fn one_clock_orders_each_pair_and_drains_a_common_prefix_after_disconnect() {
         let pairs = [3, 0, 2, 1];
