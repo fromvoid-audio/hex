@@ -26,6 +26,7 @@ use std::sync::{
 };
 
 mod inbox;
+pub use inbox::MidiBacklog;
 
 const EVENT_CAPACITY: usize = 1024;
 const TERMINAL_CAPACITY: usize = 2; // one Armed plus one Finished/Aborted per take
@@ -191,6 +192,9 @@ impl Control {
     pub(crate) fn bind_status(&mut self, status: Arc<crate::prepared::Status>) {
         self.status = Some(status);
     }
+    pub fn backlog(&self) -> MidiBacklog {
+        self.events.backlog()
+    }
     pub fn target(&self) -> Option<Target> {
         self.target
     }
@@ -215,7 +219,7 @@ impl Control {
             }
             return Err("midi recording arm is still pending");
         }
-        self.events.set_recording(console);
+        self.events.begin(console);
         self.last_take = target.capture.take_id;
         self.armed_seen = false;
         self.target = Some(target);
@@ -1156,6 +1160,14 @@ mod tests {
         }
         control.finish();
         callback.finish();
+        let pressure = control.backlog();
+        assert_eq!(pressure.pending, expected.len());
+        assert_eq!(pressure.peak, expected.len());
+        assert_eq!(
+            pressure.capacity,
+            EVENT_CAPACITY + 2 * MAX_TAKE_NOTES as usize
+        );
+        assert_eq!(control.backlog(), pressure);
         assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
         for (i, note) in expected.into_iter().enumerate() {
             assert_eq!(
@@ -1172,8 +1184,23 @@ mod tests {
             matches!(control.try_receipt(),Some(Receipt::Finished{clock:Some(c),..}) if c.performance_frame==96_000)
         );
         assert!(control.try_receipt().is_none());
+        assert_eq!(
+            control.backlog(),
+            MidiBacklog {
+                pending: 0,
+                ..pressure
+            }
+        );
         target.capture.take_id += 1;
         control.begin(target).unwrap();
+        assert_eq!(
+            control.backlog(),
+            MidiBacklog {
+                pending: 0,
+                peak: 0,
+                ..pressure
+            }
+        );
     }
 
     #[test]

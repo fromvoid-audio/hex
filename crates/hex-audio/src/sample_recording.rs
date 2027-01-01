@@ -18,9 +18,11 @@ use std::sync::{
     },
 };
 
-pub use console::{AUDIO_LOOP_SECONDS, ConsoleCut, ConsoleFinish};
+pub use console::{AUDIO_LOOP_SECONDS, ConsoleCapacity, ConsoleCut, ConsoleFinish};
 pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
+pub use live_writer::ConsoleWriterStatus;
+pub use takes::console_file_bytes;
 
 pub(crate) mod console;
 pub(crate) mod live_writer;

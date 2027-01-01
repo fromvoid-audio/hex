@@ -5,11 +5,16 @@ use super::*;
 fn opening_the_next_destination_preserves_every_sealed_track() {
     let (mut control, mut callback) = super::super::channel(8_000);
     let mut cells = Vec::new();
+    assert_eq!(control.console_capacity(0).free_loops, 16);
     for track in 1..=16 {
         let frame = 2 * track;
         control
             .arm_console(track, 5, 6, 7, Some(frame - 2), None)
             .unwrap();
+        let capacity = control.console_capacity(frame);
+        assert_eq!(capacity.free_loops, 16 - track as usize);
+        assert_eq!(capacity.remaining_audio_frames, Some(60 * 8_000 - 2));
+        assert_eq!(capacity.writer.unwrap().captured_frames, 0);
         let cell = control
             .queue_console(LaunchQuantization::Immediate)
             .unwrap();
@@ -282,10 +287,24 @@ fn same_instrument_can_reserve_an_empty_successor_before_the_cut() {
         ),
     };
     control.prepare_console(request(1)).unwrap();
+    let pending = control.console_capacity(0);
+    assert_eq!(pending.confirmed_cells, 0);
+    assert!(pending.queued);
+    assert_eq!(pending.free_cells, 15);
     callback.begin_console(6, 7, 0, true, |_| Some((0, 0)), |_| true);
     assert!(callback.punch_console(0, 0..64, Some(11), |_| Some((0, 0)), |_, _| true));
     assert_eq!(control.console_punch(), Some((0, 0)));
     let first = control.console_cell().unwrap();
+    let initial = control.console_capacity(0);
+    assert_eq!(initial.current, Some(first));
+    assert_eq!(initial.remaining_audio_frames, None);
+    assert_eq!(initial.writer, None);
+    assert_eq!(initial.free_cells, 15);
+    let cancel = control.queue_next_cell(first, 2, Quarter).unwrap();
+    assert!(control.console_capacity(0).queued);
+    assert_eq!(control.console_capacity(0).free_cells, 14);
+    assert!(cancel.cancel());
+    assert_eq!(control.console_capacity(0), initial);
     let mut previous = first;
     let mut cuts = Vec::new();
     for scene in 2..=16 {
@@ -326,6 +345,11 @@ fn same_instrument_can_reserve_an_empty_successor_before_the_cut() {
         );
         previous = cut.cell();
         assert_eq!(previous.scene, scene);
+        let current = control.console_capacity(start);
+        assert_eq!(current.current, Some(previous));
+        assert!(!current.queued);
+        assert_eq!(current.confirmed_cells, scene as usize);
+        assert_eq!(current.free_cells, 16 - scene as usize);
         assert_eq!(control.console_cell(), Some(previous));
         cuts.push(cut);
     }
