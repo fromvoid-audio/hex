@@ -742,6 +742,25 @@ impl Playback {
             .ok()
     }
 
+    /// Reserve the armed tracks together. A stop, seek or graph cut in
+    /// progress has priority over the new recording.
+    pub fn transfer_recording_routes(
+        &mut self,
+        tracks: &[u64],
+        grid: crate::LaunchQuantization,
+    ) -> Result<(), PlaybackActionError> {
+        if self.pending_transport_fade().is_some() || self.device_insert_cut_pending() {
+            return Err(PlaybackActionError::Session(
+                crate::SessionPlaybackError::InvalidCommand,
+            ));
+        }
+        self.runtime
+            .session_mut()
+            .ok_or(PlaybackActionError::SessionNotPrepared)?
+            .transfer_recording_routes(tracks, grid)
+            .map_err(PlaybackActionError::Session)
+    }
+
     /// Mark a DeviceInsert publication for a direct effect insert, power change
     /// or removal on the installed project.
     /// The output must still verify the predecessor, taps and actual delay.

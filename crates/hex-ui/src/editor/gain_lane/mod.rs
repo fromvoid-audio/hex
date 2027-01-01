@@ -18,7 +18,7 @@ use gpui::{Context, Entity, Subscription, Window};
 use hex_project::{BeatTime, GainPoint, TrackId};
 use hex_session::service::{GainLaneEdit, Request};
 use hex_widgets::NumericControl;
-pub(super) use paint::{inline, view};
+pub(super) use paint::{inline, row, view};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct GainSnapTarget {
@@ -56,6 +56,8 @@ pub(super) struct MarqueeDraft {
     pub(super) mode: hex_widgets::MarqueeMode,
     pub(super) base_selection: Vec<BeatTime>,
     pub(super) base_primary: Option<BeatTime>,
+    pub(super) inline: bool,
+    pub(super) base_span: Option<super::device_automation::group::Span>,
     pub(super) explicit: bool,
 }
 #[derive(Clone, Debug)]
@@ -329,14 +331,10 @@ impl EditorView {
         if !self.tracks.automation_view.enabled {
             return;
         }
-        if self
-            .tracks
+        self.tracks
             .automation_view
             .devices
-            .replace_main(super::device_panel::DevicePanelOwner::Track(track), None)
-        {
-            self.tracks.scroll.remeasure();
-        }
+            .clear_main(super::device_panel::DevicePanelOwner::Track(track));
         let changed = self.tracks.gain_lane.track != Some(track);
         self.tracks.gain_lane.track = Some(track);
         if changed {
@@ -384,14 +382,10 @@ impl EditorView {
         // This compact editor replaces the open detail body, leaving real track rows at minimum size.
         self.audio_detail.clip_view_open = false;
         self.select_track(track, window);
-        if self
-            .tracks
+        self.tracks
             .automation_view
             .devices
-            .replace_main(super::device_panel::DevicePanelOwner::Track(track), None)
-        {
-            self.tracks.scroll.remeasure();
-        }
+            .clear_main(super::device_panel::DevicePanelOwner::Track(track));
         self.tracks.gain_lane.track = Some(track);
         self.tracks.gain_lane.selected = self
             .state
@@ -419,6 +413,7 @@ impl EditorView {
                 binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
             });
         let marquee_cancelled = if let Some(marquee) = self.tracks.gain_lane.marquee.take() {
+            self.tracks.automation_view.devices.group.span = marquee.base_span;
             self.tracks
                 .gain_lane
                 .set_selection(marquee.base_selection, marquee.base_primary);
@@ -717,7 +712,7 @@ pub(super) fn gain_display_position(gain: f32) -> f32 {
         .unwrap_or((clamped / 2.0) as f32)
 }
 
-fn gain_from_display_position(display: f32) -> f32 {
+pub(super) fn gain_from_display_position(display: f32) -> f32 {
     if !display.is_finite() {
         return 0.0;
     }

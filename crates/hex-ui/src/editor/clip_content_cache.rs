@@ -459,9 +459,12 @@ impl EditorView {
         };
         let parent = cx.weak_entity();
         let fresh = !self.clip_content_cache_allowed_for(track, track_index)
-            || self
-                .displayed_arrangement_event_clip()
-                .is_some_and(|clip| track.clips().iter().any(|candidate| candidate.id() == clip));
+            || self.displayed_arrangement_event_clip().is_some_and(|clip| {
+                track
+                    .clips()
+                    .iter()
+                    .any(|candidate| self.shares_event_source(clip, candidate.id()))
+            });
         let has_active_drag = cx.has_active_drag();
         let entity = if let Some(entity) = self
             .timeline_caches

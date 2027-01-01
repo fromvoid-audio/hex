@@ -2,9 +2,8 @@
 //! when the command is submitted and owned by the section receipt, so moved
 //! clips and markers retire together with the canonical installation. It never
 //! dispatches, prepares audio or replaces canonical state.
-//! Gain automation and the Main-lane underlay keep their canonical previews
-//! until the acknowledged installation; arrangement clip rows and section
-//! clip previews read this layout.
+//! Everything the Arrangement draws in song time reads this layout, so clips,
+//! scenes, locators, loop, grid and automation move together.
 use super::ViewState;
 use hex_project::{Command, Project};
 use std::sync::Arc;
@@ -54,12 +53,12 @@ pub(super) fn build(state: &ViewState, command: &Command) -> Option<Arc<ViewStat
     Some(Arc::new(ViewState {
         canonical_audio_source: state.canonical_audio_source.clone(),
         comparison_audio: state.comparison_audio.clone(),
+        gain_preview: hex_engine::GainAutomationPreview::prepare(&project).map(Arc::new),
         project: Arc::new(project),
         waveforms: state.waveforms.clone(),
         source_overviews: state.source_overviews.clone(),
         audio_clip_waveforms,
         midi_preview: Arc::new(midi_preview),
-        gain_preview: state.gain_preview.clone(),
         timeline_frames: state.timeline_frames,
         can_undo: state.can_undo,
         can_redo: state.can_redo,

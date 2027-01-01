@@ -628,6 +628,8 @@ fn generated_roots_relative_collects_symlinked_take_paths() {
         markers: Default::default(),
         bounce: None,
         default_bounce: None,
+        clips: None,
+        default_clips: None,
         takes: Some(real_app.join("sample-takes").canonicalize().unwrap()),
     };
     assert_eq!(

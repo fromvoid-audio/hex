@@ -38,6 +38,7 @@ pub(super) fn save_as(
         ));
     }
     let bpm = (include_bpm && !exists).then(|| version::project_bpm(&project));
+    cancellation.start_writing()?;
     let destination = if let Some(tempo) = bpm {
         let (folder, document) = version::named_destination(&path, tempo)?;
         Destination::prepare_version(folder, &document).map_err(display)?
@@ -94,6 +95,7 @@ pub(super) fn publish_as(
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
+    cancellation.start_writing()?;
     let destination = Destination::prepare(path, replace_existing).map_err(display)?;
     publish_destination(
         destination,
@@ -150,6 +152,7 @@ fn publish_destination(
     match destination {
         Destination::File(path) => {
             let image = prepare(project_folder::root_for_document(&path).map_err(display)?)?;
+            cancellation.start_writing()?;
             image.collect(cancellation)?;
             let (mut handle, commit) = if replace_existing {
                 save_document_as(path, &image.project)?
@@ -717,6 +720,8 @@ struct GeneratedRoots {
     markers: std::collections::BTreeMap<PathBuf, bool>,
     bounce: Option<PathBuf>,
     default_bounce: Option<PathBuf>,
+    clips: Option<PathBuf>,
+    default_clips: Option<PathBuf>,
     takes: Option<PathBuf>,
 }
 
@@ -731,6 +736,10 @@ impl GeneratedRoots {
                 .and_then(app_root)
                 .map(|root| resolved(root.join("media/bounces"))),
             default_bounce: app.map(|root| resolved(root.join("media/bounces"))),
+            clips: recovery_path
+                .and_then(app_root)
+                .map(|root| resolved(root.join("media/clips/samples"))),
+            default_clips: app.map(|root| resolved(root.join("media/clips/samples"))),
             takes: app.map(|root| resolved(root.join("sample-takes"))),
         }
     }
@@ -759,6 +768,8 @@ impl GeneratedRoots {
             (self.bounce.as_deref(), "bounces"),
             (self.default_bounce.as_deref(), "bounces"),
             (self.takes.as_deref(), "recorded"),
+            (self.clips.as_deref(), "clips"),
+            (self.default_clips.as_deref(), "clips"),
         ] {
             if let Some(root) = root {
                 for candidate in std::iter::once(source).chain(canonical_source.as_deref()) {
@@ -776,6 +787,22 @@ impl GeneratedRoots {
 
 fn app_root(recovery_path: &Path) -> Option<&Path> {
     recovery_path.parent().and_then(Path::parent)
+}
+
+/// Library imports need durable paths even after the clip or its library moves.
+/// Untitled projects collect their staged originals on first folder save.
+pub(super) fn clip_media_root(
+    document: Option<&DocumentHandle>,
+    recovery_path: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(document) = document
+        && let Some(root) = project_folder::root_for_document(&document.path).map_err(display)?
+    {
+        return Ok(root.to_owned());
+    }
+    let root = app_media(recovery_path)?.join("clips");
+    std::fs::create_dir_all(&root).map_err(display)?;
+    root.canonicalize().map_err(display)
 }
 
 /// Prepared bounces go directly to a saved project's samples. Untitled and
