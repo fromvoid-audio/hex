@@ -326,13 +326,14 @@ fn run_worker(
         .supported_input_configs()
         .map_err(|error| format!("audio input formats failed: {error}"))?;
     let mut formats = Vec::new();
-    for (index, range) in configs.filter(|range| range.channels() <= 2).enumerate() {
+    for (index, range) in configs
+        .filter(|range| range.channels() == config.channels)
+        .enumerate()
+    {
         if index == 128 {
             return Err("audio input format limit exceeded".into());
         }
-        if range.channels() == config.channels
-            && (range.min_sample_rate()..=range.max_sample_rate()).contains(&config.sample_rate)
-        {
+        if (range.min_sample_rate()..=range.max_sample_rate()).contains(&config.sample_rate) {
             formats.push(range.sample_format());
         }
     }

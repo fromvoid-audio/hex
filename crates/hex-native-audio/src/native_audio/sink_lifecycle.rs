@@ -651,19 +651,17 @@ impl NativeAudioSink {
                     && let Some(control) = output.publication.control()
                 {
                     let project_generation = desired.context().project_generation;
-                    if self.events.pending_plugin_transport.is_none() {
-                        if self
+                    if self.events.pending_plugin_shortcut.is_none() {
+                        self.events.pending_plugin_shortcut = self
                             .plugins
-                            .take_transport_space(control, project_generation)
-                        {
-                            self.events.pending_plugin_transport =
-                                Some(EditorAudioEvent::PluginTransportToggle {
-                                    project_generation,
-                                });
-                        }
+                            .take_editor_shortcut(control, project_generation)
+                            .map(|shortcut| EditorAudioEvent::PluginEditorShortcut {
+                                project_generation,
+                                shortcut,
+                            });
                     } else {
                         self.plugins
-                            .drain_ineligible_transport_space(control, project_generation);
+                            .drain_ineligible_editor_shortcuts(control, project_generation);
                     }
                 }
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

@@ -551,34 +551,106 @@ fn solo_reaches_the_selection_after_a_nonmodal_panel_loses_focus(cx: &mut TestAp
     }
 }
 
+/// Presses S twice and checks that each press switches the solo.
+fn check_solo_presses(
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    track: TrackId,
+    place: &str,
+) {
+    for expected in [true, false] {
+        visual.simulate_keystrokes("s");
+        flush(editor, visual);
+        let soloed = editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            project.track(track).unwrap().soloed()
+        });
+        assert_eq!(soloed, expected, "s from {place}");
+    }
+}
+
 #[gpui::test]
-fn solo_is_not_swallowed_by_a_computer_keyboard_without_an_instrument(cx: &mut TestAppContext) {
+fn solo_works_from_every_main_panel_with_the_computer_keyboard_on(cx: &mut TestAppContext) {
     let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(720.)));
     visual.run_until_parked();
-    visual.update(|window, cx| {
-        editor.update(cx, |view, _| {
-            view.recording.computer_keyboard.enabled = true;
-            view.focus.focus(window);
+    // Step entry gives the note keys a destination without an instrument.
+    let place_focus = |place: &str, visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.mode = match place {
+                    "session" => super::super::super::EditorMode::Session,
+                    _ => super::super::super::EditorMode::Arrangement,
+                };
+                view.midi_editor.step.enabled = place == "piano roll";
+                if view.settings.tuning.open {
+                    view.close_tuning(window, cx);
+                }
+                match place {
+                    "piano roll" => view.midi_editor.focus.focus(window),
+                    "tuning" => view.open_tuning(window, cx),
+                    "browser" => {
+                        view.browser.open = true;
+                        view.browser.section = BrowserSection::Instruments;
+                        view.browser_next(window, cx);
+                    }
+                    "nothing" => window.blur(),
+                    _ => view.focus.focus(window),
+                }
+                cx.notify();
+            });
         });
-    });
-    visual.simulate_keystrokes("s");
-    editor.update(&mut visual, |view, _| {
-        view.recording.computer_keyboard.enabled = false
-    });
+        visual.run_until_parked();
+    };
+    for keyboard in [false, true] {
+        for place in [
+            "arrangement",
+            "session",
+            "piano roll",
+            "tuning",
+            "browser",
+            "nothing",
+        ] {
+            place_focus(place, &mut visual);
+            editor.update(&mut visual, |view, _| {
+                view.recording.computer_keyboard.enabled = keyboard;
+            });
+            check_solo_presses(
+                &editor,
+                &mut visual,
+                track,
+                &format!("{place}, computer keyboard {keyboard}"),
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn solo_works_after_clicking_buttons_and_the_mixer(cx: &mut TestAppContext) {
+    let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1600.), px(900.)));
+    visual.run_until_parked();
+    let click = |id: String, visual: &mut VisualTestContext| {
+        let at = visual
+            .debug_bounds(Box::leak(id.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        visual.simulate_click(at, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click("transport-loop-toggle".into(), &mut visual);
     flush(&editor, &mut visual);
-    editor.read_with(&visual, |view, _| {
-        assert!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .track(track)
-                .unwrap()
-                .soloed()
-        );
+    check_solo_presses(&editor, &mut visual, track, "loop button");
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::super::EditorMode::Session;
+        cx.notify();
     });
+    visual.run_until_parked();
+    click(format!("console-track-mute-{}", track.value()), &mut visual);
+    flush(&editor, &mut visual);
+    check_solo_presses(&editor, &mut visual, track, "mixer");
 }
 
 #[gpui::test]
@@ -819,6 +891,82 @@ fn s_isolates_shift_s_toggles_additively_and_alt_s_clears_all_solos(cx: &mut Tes
     assert_eq!(
         editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision),
         revision
+    );
+}
+
+#[gpui::test]
+fn plugin_window_solo_keys_act_while_hex_text_keeps_focus_and_yield_to_modals(
+    cx: &mut TestAppContext,
+) {
+    use crate::EditorShortcut::{SoloClearAll, SoloIsolate, SoloToggle, SoloToggleLock};
+    let (handle, editor, track, _device) =
+        open_hosted_device_window(cx, hex_devices::utility::UTILITY_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let generation = editor.update(&mut visual, |view, _| {
+        view.audio_pub.audio_events = receiver;
+        view.project_generation
+    });
+    visual.update(|window, cx| {
+        let focus = editor
+            .read(cx)
+            .browser
+            .search
+            .read(cx)
+            .focus_handle()
+            .clone();
+        focus.focus(window);
+    });
+    // Poll one press and return whether it acted, with the solo and lock state.
+    let press = |visual: &mut VisualTestContext, project_generation, shortcut| {
+        sender
+            .send(crate::EditorAudioEvent::PluginEditorShortcut {
+                project_generation,
+                shortcut,
+            })
+            .unwrap();
+        let acted = editor.update(visual, |view, cx| view.poll_editor_audio_events(cx));
+        flush(&editor, visual);
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let track = project.track(track).unwrap();
+            (acted, track.soloed(), track.solo_locked())
+        })
+    };
+
+    for (shortcut, soloed, locked) in [
+        (SoloIsolate, true, false),
+        (SoloIsolate, false, false),
+        (SoloToggle, true, false),
+        (SoloClearAll, false, false),
+        // A locked solo is stored apart from the regular solo.
+        (SoloToggleLock, false, true),
+        (SoloToggleLock, false, false),
+    ] {
+        assert_eq!(
+            press(&mut visual, generation, shortcut),
+            (true, soloed, locked),
+            "{shortcut:?}"
+        );
+    }
+
+    // A press from a replaced project does nothing.
+    assert_eq!(
+        press(&mut visual, generation + 1, SoloIsolate),
+        (false, false, false)
+    );
+
+    editor.update(&mut visual, |view, cx| {
+        let focus = cx.focus_handle();
+        view.settings.missing_media = Some(super::super::super::missing_media::Panel::test_panel(
+            view.project_generation,
+            focus,
+        ));
+    });
+    assert_eq!(
+        press(&mut visual, generation, SoloIsolate),
+        (false, false, false)
     );
 }
 

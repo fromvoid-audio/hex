@@ -190,6 +190,12 @@ pub fn spawn_monitor_input_setup(
     })
 }
 
+/// Control worker only. Resolve the same identity and format as capture
+/// without opening a device or changing the user's selection.
+pub fn check_selected_input(rate: u32, selected: Option<&InputDeviceId>) -> Result<(), String> {
+    selected_input_config(rate, selected).map(|_| ())
+}
+
 fn selected_input_config(
     rate: u32,
     selected: Option<&InputDeviceId>,
