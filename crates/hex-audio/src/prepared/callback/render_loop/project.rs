@@ -131,6 +131,9 @@ impl Callback {
                     }
                 }
             }
+            self.capture
+                .sample_recording_mut()
+                .stage_scene_monitors(frame, output.len());
         }
         let result = self.render_project_span(output, capture_offset);
         if separate
@@ -520,9 +523,10 @@ impl Callback {
                     })
                 })
         };
-        let mut project = match (project, console.as_ref()) {
+        let tracks = console.as_ref().map(|loops| loops.tracks());
+        let mut project = match (project, tracks.as_deref()) {
             (Some(tap), Some(loops)) => Some(
-                tap.with_recorded_tracks(loops.tracks())
+                tap.with_recorded_tracks(loops)
                     .ok_or(Invalid("invalid live loop destinations"))?,
             ),
             (tap, _) => tap,

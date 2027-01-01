@@ -13,6 +13,7 @@ use gpui::{Bounds, Div, MouseButton, MouseDownEvent, canvas, div, prelude::*, px
 
 #[cfg(test)]
 pub(super) use geometry::point_position;
+pub(super) use geometry::pointer_beat;
 pub(in crate::editor) use geometry::{SNAP_HOVER_RADIUS, paint_snap_feedback};
 #[cfg(all(test, not(feature = "ui-test-support")))]
 pub(super) use geometry::{curve_insertion, curve_segment_hit, pointer_value};

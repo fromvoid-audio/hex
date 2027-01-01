@@ -155,6 +155,7 @@ impl BoundSource {
 pub struct Reader {
     pub(crate) console: Option<Arc<console::Take>>,
     scene_owner: Option<Arc<console::Take>>,
+    pub(crate) scene_monitors: Vec<(u64, Box<crate::input_capture::MonitorStream>)>,
     pub(crate) scene_inputs: Box<[Arc<console::Take>]>,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
@@ -401,6 +402,7 @@ impl Control {
         Ok(Reader {
             console: None,
             scene_inputs: Box::default(),
+            scene_monitors: Vec::new(),
             scene_owner: None,
             full: captured,
             recycle,
@@ -808,7 +810,7 @@ impl Callback {
         // evidence and PCM at exactly the same half-open boundary.
         if valid_output
             && !scene_clock
-            && let Some(take) = self.console.active.as_ref().map(|s| s.take.as_ref())
+            && let Some(take) = self.console.active.as_ref().map(|s| s.source.take.as_ref())
             && let Some(length) = take.length()
             && let Some(active) = self.active.as_mut()
             && take.records(active)
@@ -856,7 +858,7 @@ impl Callback {
                 .console
                 .active
                 .as_ref()
-                .map(|s| s.take.as_ref())
+                .map(|s| s.source.take.as_ref())
                 .filter(|t| !active.layout.timing_only && t.records(active))
                 .and_then(console::Take::audio_lane)
             {

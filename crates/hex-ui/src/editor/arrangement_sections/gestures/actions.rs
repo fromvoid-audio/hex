@@ -605,7 +605,7 @@ impl EditorView {
                 label: if linked_scene.is_some() {
                     "add to console as copy"
                 } else {
-                    shortcut!("add to console · ", cmd, " for alias")
+                    shortcut!("add to console · ", cmd, " for an instance")
                 },
                 swatch: None,
                 checked: false,

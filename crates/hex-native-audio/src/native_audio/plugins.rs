@@ -263,6 +263,9 @@ pub(crate) struct Plugins {
     editor_close_ordinal: u64,
     saved_editor_frontiers: Vec<(Binding, u64)>,
     pending_save_frontiers: Option<(u64, Vec<(Binding, u64)>)>,
+    /// Captures a postponed save left running. Each one keeps its helper's
+    /// mailbox busy until it is polled to its end. The results are not used.
+    postponed_captures: Vec<(Binding, hex_audio::plugin_worker::NativeWorkerCapture)>,
     queued_editor_toggles: Vec<(Binding, u64)>,
     editor_results: std::collections::VecDeque<(u64, Result<bool, String>)>,
     editor_visibility_cursor: usize,
@@ -537,6 +540,7 @@ impl Plugins {
         self.power_off = None;
         // The relinquished output's Root retains every outstanding loan.
         self.paused_monitor_sources.clear();
+        self.postponed_captures.clear();
         self.editor_close_output_closed();
         self.close_editor_recording();
         if let Some(parameters) = &mut self.parameters {
