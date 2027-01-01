@@ -49,10 +49,9 @@ impl SessionPlayback {
         let observer = &mut *sinks.observer;
         let capture = &mut *sinks.capture;
         let wave = &mut *sinks.wave;
-        let recorded_track = capture
-            .as_deref()
-            .and_then(|sink| sink.recorded_source())
-            .map(|source| source.track());
+        let recorded = capture.as_deref().and_then(|sink| sink.recorded_tracks());
+        let recorded_track = recorded.and_then(|takes| takes.instrument());
+        let has_recording = recorded.is_some();
         let width =
             u64::try_from(output.len()).map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
         self.clocks
@@ -281,7 +280,7 @@ impl SessionPlayback {
                     && daw_modulation.is_none()
                     && self.aux_routers.multi_output_router.is_none()
                     && !self.jump_crossfade_active(performance_frame)
-                    && recorded_track.is_none()
+                    && !has_recording
                     && span_limit >= 3 * 256
                     && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
                         output,
@@ -501,15 +500,13 @@ impl SessionPlayback {
                     live_audio.map(|input| input.track),
                 )?;
                 // Do not align or bypass the take as a resident dry source.
-                if let Some(track) = recorded_track
-                    && let Some(index) = self
-                        .scratch
-                        .routes
-                        .iter()
-                        .position(|route| route.id.value() == track)
-                {
-                    resident_source_eligible[index] = false;
-                    resident_instrument_eligible[index] = false;
+                if let Some(takes) = capture.as_deref().and_then(|sink| sink.recorded_tracks()) {
+                    for (index, route) in self.scratch.routes.iter().enumerate() {
+                        if takes.get(route.id.value()).is_some() {
+                            resident_source_eligible[index] = false;
+                            resident_instrument_eligible[index] = false;
+                        }
+                    }
                 }
                 projected_history = self.prepare_native_origin_window(
                     performance_frame,
