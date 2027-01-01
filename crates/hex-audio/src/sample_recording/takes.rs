@@ -123,6 +123,45 @@ impl Drop for TakeWriteJob {
     }
 }
 
+impl Reader {
+    /// Worker only. Check the full stereo loop reserve before admitting
+    /// packets. Free space can still change while writing the take.
+    pub(crate) fn prepare_recording_root(&self, root: PathBuf) -> Result<PathBuf, String> {
+        self.recording_root(root, hex_stream::recording_space)
+    }
+
+    fn recording_root(
+        &self,
+        root: PathBuf,
+        available: impl FnOnce(&Path) -> io::Result<u64>,
+    ) -> Result<PathBuf, String> {
+        let Some(take) = self.console.as_ref() else {
+            return Ok(root);
+        };
+        // A physical input uses a timing-only output reader with no taps.
+        // Its input worker writes one stereo file.
+        let files = self.sources().len().max(1) as u64;
+        let need = take
+            .reserved_audio_frames()
+            .checked_mul(FRAME_BYTES)
+            .and_then(|bytes| bytes.checked_add(HEADER))
+            .and_then(|bytes| bytes.checked_mul(files))
+            .ok_or("recording is too large for this volume")?;
+        let free = available(&root).map_err(|error| {
+            format!("cannot check recording space · check the project folder · {error}")
+        })?;
+        if free < need {
+            const MIB: u64 = 1024 * 1024;
+            return Err(format!(
+                "free space for recording · {} MiB needed · {} MiB available",
+                need.div_ceil(MIB),
+                free / MIB
+            ));
+        }
+        Ok(root)
+    }
+}
+
 /// Spawn the off-UI worker thread that resolves storage root, creates it if needed,
 /// and drains `reader` into immutable WAV files inside `root/<dir_name>`.
 pub fn spawn_take_writer(
@@ -138,7 +177,8 @@ pub fn spawn_take_writer(
     let handle = thread::Builder::new()
         .name("hex-sample-takes".into())
         .spawn(move || {
-            let outcome = write_take_in_root(resolve_root(), &dir_name, |directory| {
+            let root = resolve_root().and_then(|root| reader.prepare_recording_root(root));
+            let outcome = write_take_in_root(root, &dir_name, |directory| {
                 write_takes_with_preview(reader, directory, Some(&publishing))
             });
             let _ = complete.send(outcome);
@@ -641,6 +681,80 @@ mod tests {
             );
             assert!(buf.is_empty());
         }
+    }
+
+    #[test]
+    fn console_storage_admission_checks_every_wav_before_accepting_input() {
+        let path = crate::test_temp::unique_path("hex-missing-take-root");
+        for (physical, files) in [(true, 1_u64), (false, 1), (false, 2)] {
+            let (mut control, _callback) = crate::sample_recording::channel(8_000);
+            let mut reader = control
+                .start_inner(2, &[], !physical, None, physical)
+                .unwrap();
+            assert_eq!(reader.sources().len(), usize::from(!physical));
+            if files == 2 {
+                reader.sources = Box::new([Source::Track(1), Source::Track(2)]);
+            }
+            // An ordinary take has no fixed Console reservation.
+            assert_eq!(
+                reader
+                    .recording_root(path.clone(), |_| panic!("unexpected query"))
+                    .unwrap(),
+                path
+            );
+            control
+                .arm_console(1, 1, 2, 3, None, Some(&mut reader))
+                .unwrap();
+            let bytes = (44 + (60 * 8_000 + 256) * 8) * files;
+            let short = reader
+                .recording_root(path.clone(), |root| {
+                    assert_eq!(root, path);
+                    Ok(bytes - 1)
+                })
+                .unwrap_err();
+            assert!(short.contains("free") && short.contains("MiB"), "{short}");
+            assert!(
+                reader
+                    .recording_root(
+                        path.clone(),
+                        |_| Err(io::ErrorKind::PermissionDenied.into())
+                    )
+                    .is_err()
+            );
+            assert_eq!(
+                reader.recording_root(path.clone(), |_| Ok(bytes)).unwrap(),
+                path
+            );
+            assert!(!path.exists());
+            assert!(
+                reader.ready(),
+                "checking the volume must not start recording"
+            );
+        }
+    }
+
+    #[test]
+    fn console_writer_declines_an_invalid_volume_before_creating_a_take() {
+        let (mut control, mut callback) = crate::sample_recording::channel(8_000);
+        let mut reader = control.start(1, &[], true).unwrap();
+        control
+            .arm_console(1, 2, 1, 3, None, Some(&mut reader))
+            .unwrap();
+        let occupied = crate::test_temp::unique_path("hex-occupied-take-root");
+        std::fs::write(&occupied, b"preserve").unwrap();
+        let root = occupied.clone();
+        let mut job = spawn_take_writer(reader, move || Ok(root), "new".into()).unwrap();
+        assert!(job.shutdown(Duration::from_millis(500)));
+        assert!(matches!(
+            job.try_recv(),
+            Ok(Err(TakeWriteError::Storage(message)))
+                if message.contains("cannot check recording space")
+        ));
+        callback.begin(4);
+        callback.begin_console(1, 3, 0, true, |_| None, |_| true);
+        assert!(callback.console_take().is_none());
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"preserve");
+        std::fs::remove_file(occupied).unwrap();
     }
 
     #[test]
