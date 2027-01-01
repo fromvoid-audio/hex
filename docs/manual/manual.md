@@ -171,7 +171,7 @@ drag the bottom edge of a header to resize a track. hold `option` to resize all 
 - `\` mutes the selected tracks.
 - `s` solos the selected tracks and releases other solos. `shift+s` adds to the current solos.
 - click the thin strip on the left of **s** to lock or unlock solo in arrangement or console. `option`-click anywhere on **s** does the same.
-- the selection stays available from other panels and the separate terrain and spectrogram windows. typing, playing notes, snapping an automation point and blocking dialogs take priority over solo.
+- the selection stays available from other panels and the separate terrain and spectrogram windows. it also works while the computer keyboard plays notes. typing, snapping an automation point and blocking dialogs take priority over solo.
 - `shift+option+s` locks a solo so it stays on, and `option+s` clears the regular ones.
 
 if a track makes no sound, right-click its header and choose **why is this track silent?** to list the likely causes.
@@ -535,7 +535,7 @@ hex keeps pitch, timbre and pressure for each note, and sends them to plug-ins t
 
 ## the computer keyboard
 
-press `m` to play notes from the computer keyboard. the keys `a w s e d f t g y h u j k o l p ;` play consecutive semitones. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
+press `m` to play notes from the computer keyboard. the keys `a w e d f t g y h u j k o l p ;` play notes, with one semitone left out between `w` and `e`. `l` plays that note an octave higher. `s` still solos the selected tracks. `z` and `x` change the octave. `c` and `v` lower and raise velocity.
 
 press `m` again to return to single-letter editing shortcuts.
 
@@ -1732,7 +1732,7 @@ single-letter editing shortcuts give way to notes while the computer midi keyboa
 | set the lock without playing | `option`-click or `option`-drag in the ruler |
 | unlock the play start | `u` or `command+u` |
 | computer midi keyboard | `m` |
-| play consecutive semitones | `a w s e d f t g y h u j k o l p ;` |
+| play notes | `a w e d f t g y h u j k o l p ;` |
 | octave down / up while playing keys | `z` / `x` |
 | velocity down / up while playing keys | `c` / `v` |
 | capture midi / automation | `command+option+c` / `command+option+a` |
