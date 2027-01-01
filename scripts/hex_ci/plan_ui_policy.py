@@ -236,6 +236,8 @@ UI_MODULE_TEST_DEPENDENCIES = {
         "editor::track_tags::tests::rendered_tag_selection_modifiers_overflow_and_filter_are_view_only",
         "editor::track_tags::tests::folded_matches_stay_selected_and_filter_applies_to_console_headers",
     ),
+    "editor::track_reorder::": ("editor::track_reorder_ui_test::",),
+    "editor::track_reorder::lifecycle::": ("editor::track_reorder_ui_test::",),
     "editor::track_hierarchy_indent::": (
         "editor::track_clipboard_ui_test::nested_group_plates_and_poles_join_follow_selection_and_close_at_visible_ends",
         "editor::track_clipboard_ui_test::group_track_header_menu_arrangement",
