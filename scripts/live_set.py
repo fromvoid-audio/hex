@@ -165,8 +165,14 @@ def exercise(binaries, execute):
         raise ValueError(", ".join(failures))
 
 
+def record_callbacks(output, record):
+    record["peak_callbacks"] = rows(output, "live_peak")
+    record["late_callbacks"] = rows(output, "live_late")
+
+
 def measure(command, path, env, record):
     """Keep process memory and OS faults separate from callback counters."""
+    record["load_before"] = os.getloadavg()
     deadline = time.monotonic() + 90
     with path.open("wb") as stream, subprocess.Popen(
             command, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT) as child:
@@ -180,9 +186,17 @@ def measure(command, path, env, record):
                 child.kill()
                 raise subprocess.TimeoutExpired(command, 90)
             time.sleep(0.005)
-    record.update(minor_faults=usage.ru_minflt, major_faults=usage.ru_majflt,
+    record.update(load_after=os.getloadavg(), involuntary_switches=usage.ru_nivcsw,
+                  voluntary_switches=usage.ru_nvcsw,
+                  minor_faults=usage.ru_minflt, major_faults=usage.ru_majflt,
                   peak_resident_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024))
     if child.returncode:
+        # The extended test fails after reporting every miss and retiring
+        # its workers. Preserve that trace alongside the original exit code.
+        try:
+            record_callbacks(path.read_text(errors="replace"), record)
+        except (OSError, ValueError) as error:
+            record["timing_error"] = str(error)
         raise subprocess.CalledProcessError(child.returncode, command)
 
 
@@ -260,8 +274,7 @@ def main():
             output = path.read_text()
             record["passed"] = completed(output, groups)
             if hosted_mix or name in ("first", "repeat", "prepared_native"):
-                record["peak_callbacks"] = rows(output, "live_peak")
-                record["late_callbacks"] = rows(output, "live_late")
+                record_callbacks(output, record)
                 record["profiles"] = profiles(output, hosted=hosted_mix)
             if name == "rapid":
                 expected = dict(batches=64, cells=1024, notes=1024, cuts=960, finishes=64, wraps=64)

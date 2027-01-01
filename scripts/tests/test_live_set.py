@@ -75,6 +75,27 @@ class LiveSetTests(unittest.TestCase):
                 self.assertGreaterEqual(record["major_faults"], 0)
                 self.assertGreaterEqual(record["minor_faults"], 0)
 
+    @unittest.skipUnless(hasattr(os, "wait4"), "Unix process accounting")
+    def test_failed_standalone_profile_keeps_each_late_block(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "failed.log"
+            report = {}
+            rows = (
+                "live_late frame=128 wall_ns=3200000",
+                "live_late frame=256 wall_ns=3199000",
+                "live_peak frame=128 wall_ns=3200000",
+            )
+            trace = "\n".join(rows)
+            command = [sys.executable, "-c", f"print({trace!r}); raise SystemExit(101)"]
+            with self.assertRaises(subprocess.CalledProcessError) as failure:
+                load["measure"](command, log, os.environ, report)
+            self.assertEqual(failure.exception.returncode, 101)
+            self.assertEqual([r["frame"] for r in report["late_callbacks"]], [128, 256])
+            self.assertEqual(report["peak_callbacks"][0], report["late_callbacks"][0])
+            self.assertGreaterEqual(report["involuntary_switches"], 0)
+            self.assertEqual(len(report["load_before"]), 3)
+            self.assertEqual(len(report["load_after"]), 3)
+
     def test_worker_waits_are_independent_from_callback_timing(self):
         log = "\n".join(line for line in PROFILE.splitlines() if "live_set rate=" in line or "live_peak rate=" in line)
         log = log.replace("wait_ns=0", "wait_ns=500")

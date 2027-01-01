@@ -978,6 +978,15 @@ process-wide changes measured outside the callback. Their presence does not
 prove that the rendering thread waited for a page. Every deadline uses the
 whole callback’s elapsed time, including time away from the CPU.
 
+The opt-in extended tests also fail when invoked directly if any block
+misses its deadline. Both rates finish and all workers retire before that
+check. On Apple silicon the test thread requests the same user-initiated
+scheduling class as the plug-in transport worker. The headless loop runs
+as fast as possible and has no physical callback scheduling guarantee.
+The report includes system load averages before and after each process
+and its context switch counts. These describe the run as a whole. Do not
+attribute a particular late block to a context switch from these totals.
+
 Two additional runs repeat the native and hosted mix on separate APFS
 copies of their test executables. Before starting each child, read the first
 128 MiB or the whole file if smaller, in 1 MiB chunks. This mirrors one
