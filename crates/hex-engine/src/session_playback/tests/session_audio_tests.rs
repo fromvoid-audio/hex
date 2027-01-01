@@ -977,7 +977,7 @@ fn queued_clip_replaces_the_recording_source_inside_a_render_span() {
         fn is_instrument(&self) -> bool {
             false
         }
-        fn render(&self, frame: u64, dry: &mut [Frame]) {
+        fn render(&self, frame: u64, dry: &mut [Frame], _: &dyn crate::MidiTiming) {
             assert_eq!(frame, 23_997);
             dry.fill([0.75, -0.75]);
         }
