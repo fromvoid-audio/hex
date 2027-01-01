@@ -127,11 +127,11 @@ drag a clip or a track header to a folder under **places**, or drop it on **devi
 
 with auto-audition on, click a saved item to hear up to four seconds of its sound. drag it to the gap between tracks or below the last track to make a new track. drop it on an empty track to restore its devices, or on a track already in use to keep that track’s sound and add the clips. a single clip starts where you drop it. a whole track keeps its original timing.
 
-hex copies referenced audio into a shared **samples** folder beside the saved files. move that folder with the files when you move your library. the preview travels inside each file.
+each new `.hexclip` includes its original samples and preview. move or share the file on its own. when you drop it into a project, hex keeps a copy of the samples for that project. older clips and `.hextrack` files still use the shared **samples** folder beside them. keep that folder with those files. to pack an older clip, drag it into the arrangement with its samples available and save a new clip.
 
 ## places, collections and tags
 
-- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving a saved clip or track copies its samples and leaves shared samples in place.
+- drag files or folders onto a folder to move them on the same volume. hex keeps their names and never replaces an existing item. moving an older clip or a saved track copies its samples and leaves shared samples in place.
 - right-click a folder and choose **new folder** to create a subfolder. right-click a file or folder to **rename** it or **move to trash**.
 - choose **duplicate** (`command+d`) to make a copy alongside the original. to copy elsewhere, choose **copy** (`command+c`), select a destination folder and choose **paste** (`command+v`). the browser has its own clipboard and gives copies unused names. copy a whole project folder to include its samples.
 - drag a folder onto **places** to keep it at hand.
