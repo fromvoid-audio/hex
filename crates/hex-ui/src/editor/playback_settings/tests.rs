@@ -323,8 +323,9 @@ fn plugin_space_uses_saved_off_after_real_load_and_callback(cx: &mut TestAppCont
         let (sender, receiver) = std::sync::mpsc::channel();
         view.audio_pub.audio_events = receiver;
         sender
-            .send(crate::EditorAudioEvent::PluginTransportToggle {
+            .send(crate::EditorAudioEvent::PluginEditorShortcut {
                 project_generation: view.project_generation,
+                shortcut: crate::EditorShortcut::TransportToggle,
             })
             .unwrap();
         assert!(view.poll_editor_audio_events(cx));

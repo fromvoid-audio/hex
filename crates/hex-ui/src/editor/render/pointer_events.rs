@@ -286,10 +286,41 @@ impl EditorView {
             return true;
         }
         if !event.is_held {
-            let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
-            self.apply_solo_shortcut(shortcut);
+            self.run_solo_shortcut(shortcut, cx);
             cx.notify();
         }
+        true
+    }
+
+    fn run_solo_shortcut(&mut self, shortcut: SoloShortcut, cx: &gpui::App) {
+        let _scope = crate::diagnostics::action_scope(cx, shortcut.action_name());
+        self.apply_solo_shortcut(shortcut);
+    }
+
+    /// Run a shortcut pressed in a plug-in window and return whether it acted.
+    /// The plug-in window has keyboard focus, so text fields and pickers in Hex
+    /// do not own the key. Blocking modals still do.
+    pub(in crate::editor) fn handle_plugin_editor_shortcut(
+        &mut self,
+        shortcut: crate::EditorShortcut,
+        cx: &gpui::App,
+    ) -> bool {
+        use crate::EditorShortcut;
+        let solo = match shortcut {
+            EditorShortcut::TransportToggle => {
+                let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
+                self.toggle_play();
+                return true;
+            }
+            EditorShortcut::SoloIsolate => SoloShortcut::Isolate,
+            EditorShortcut::SoloToggle => SoloShortcut::Toggle,
+            EditorShortcut::SoloClearAll => SoloShortcut::ClearAll,
+            EditorShortcut::SoloToggleLock => SoloShortcut::ToggleLock,
+        };
+        if self.has_strict_blocking_modal() || self.settings.issue_report.is_open() {
+            return false;
+        }
+        self.run_solo_shortcut(solo, cx);
         true
     }
 

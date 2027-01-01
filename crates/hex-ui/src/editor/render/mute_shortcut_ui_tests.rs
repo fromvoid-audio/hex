@@ -895,6 +895,75 @@ fn s_isolates_shift_s_toggles_additively_and_alt_s_clears_all_solos(cx: &mut Tes
 }
 
 #[gpui::test]
+fn plugin_window_solo_keys_act_while_hex_text_keeps_focus_and_yield_to_modals(
+    cx: &mut TestAppContext,
+) {
+    use crate::EditorShortcut::{SoloClearAll, SoloIsolate, SoloToggle, SoloToggleLock};
+    let (handle, editor, track, _device) =
+        open_hosted_device_window(cx, hex_devices::utility::UTILITY_TYPE_ID);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let generation = editor.update(&mut visual, |view, _| {
+        view.audio_pub.audio_events = receiver;
+        view.project_generation
+    });
+    visual.update(|window, cx| {
+        let focus = editor.read(cx).browser.search.read(cx).focus_handle(cx);
+        focus.focus(window);
+    });
+    // Poll one press and return whether it acted, with the solo and lock state.
+    let press = |visual: &mut VisualTestContext, project_generation, shortcut| {
+        sender
+            .send(crate::EditorAudioEvent::PluginEditorShortcut {
+                project_generation,
+                shortcut,
+            })
+            .unwrap();
+        let acted = editor.update(visual, |view, cx| view.poll_editor_audio_events(cx));
+        flush(&editor, visual);
+        editor.read_with(visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            let track = project.track(track).unwrap();
+            (acted, track.soloed(), track.solo_locked())
+        })
+    };
+
+    for (shortcut, soloed, locked) in [
+        (SoloIsolate, true, false),
+        (SoloIsolate, false, false),
+        (SoloToggle, true, false),
+        (SoloClearAll, false, false),
+        (SoloToggleLock, true, true),
+        (SoloToggleLock, false, false),
+    ] {
+        assert_eq!(
+            press(&mut visual, generation, shortcut),
+            (true, soloed, locked),
+            "{shortcut:?}"
+        );
+    }
+
+    // A press from a replaced project does nothing.
+    assert_eq!(
+        press(&mut visual, generation + 1, SoloIsolate),
+        (false, false, false)
+    );
+
+    editor.update(&mut visual, |view, cx| {
+        let focus = cx.focus_handle();
+        view.settings.missing_media = Some(super::super::super::missing_media::Panel::test_panel(
+            view.project_generation,
+            focus,
+        ));
+    });
+    assert_eq!(
+        press(&mut visual, generation, SoloIsolate),
+        (false, false, false)
+    );
+}
+
+#[gpui::test]
 fn locked_solo_uses_distinct_color_and_retains_group_lock_across_child_audits(
     cx: &mut TestAppContext,
 ) {
