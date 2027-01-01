@@ -17,6 +17,7 @@ pub(in super::super) fn visible_lane_window(
 
 /// Reconcile visible automation lane windows before GPUI's `List` borrows `track_scroll.list`.
 pub(in crate::editor) fn reconcile_visible_windows(view: &mut EditorView) {
+    view.tracks.automation_view.devices.group.begin_frame();
     if !view.tracks.automation_view.enabled || view.tracks.automation_view.devices.extra.is_empty()
     {
         return;
