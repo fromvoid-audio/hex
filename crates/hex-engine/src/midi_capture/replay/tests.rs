@@ -429,3 +429,173 @@ fn short_cell_keeps_the_nearest_downbeat_and_the_final_frame() {
         assert!(width * 60_000_000 * u128::from(rate) / u128::from(bpm) >= (1u128 << 32) + 1024);
     }
 }
+
+#[test]
+fn a_half_beat_pickup_replays_in_place_inside_a_two_beat_loop() {
+    use crate::live_keyboard_runtime::replay::{Change, ReplayFrame};
+    let tempo = clock();
+    let timing = crate::PreparedTempoMap::prepare(tempo.clone(), 48_000).unwrap();
+    let source = source();
+    let mut tape = Replay::prepare(tempo, None, ResolvedInputGrid::off())
+        .unwrap()
+        .with_overdub(OverdubLoop {
+            performance: BeatTime::ZERO,
+            source: BeatTime::from_ratio(7, 2).unwrap(),
+            loop_start: BeatTime::from_quarters(2).unwrap(),
+            loop_end: BeatTime::from_quarters(4).unwrap(),
+            passes: 4,
+        })
+        .unwrap();
+    tape.record(event(source, 1, 0, on()), 0, false).unwrap();
+    tape.record(
+        event(source, 1, 3000, MidiCaptureEvent::Pressure { value: 91 }),
+        3000,
+        false,
+    )
+    .unwrap();
+    let plan = tape.overdub_schedule(7, u64::MAX).unwrap();
+    let mut replay = ReplayFrame::default();
+    let due = replay
+        .stage(Some(plan), &timing, 12_000, std::iter::empty())
+        .unwrap();
+    assert_eq!(
+        due, 48_000,
+        "the pickup belongs at beat 3.5 of the source loop 2..4"
+    );
+    assert!(replay.drain().1.is_empty());
+    assert_eq!(
+        replay
+            .stage(Some(plan), &timing, due, std::iter::empty())
+            .unwrap(),
+        51_000
+    );
+    assert!(matches!(
+        replay.drain().1,
+        [Change::Attack {
+            index: 0,
+            pitch: 62,
+            ..
+        }]
+    ));
+    let gate = plan.window().unwrap().gate(0).unwrap();
+    assert_eq!(gate.start, BeatTime::from_ratio(3, 2).unwrap().raw());
+    assert_eq!(gate.end, BeatTime::from_quarters(2).unwrap().raw());
+    assert_eq!(gate.points[0].pressure, 91);
+}
+
+#[test]
+fn confirmed_passes_use_absolute_edges_and_never_echo_the_current_input() {
+    let source = source();
+    let tempo = TempoMap::constant(44_100, Tempo::new(127_000_000).unwrap()).unwrap();
+    let mut tape = Replay::prepare(tempo.clone(), None, triplet())
+        .unwrap()
+        .with_overdub(OverdubLoop {
+            performance: BeatTime::ZERO,
+            source: BeatTime::ONE,
+            loop_start: BeatTime::from_quarters(2).unwrap(),
+            loop_end: BeatTime::from_quarters(4).unwrap(),
+            passes: MAX_PASSES,
+        })
+        .unwrap();
+    // The first beat precedes the loop. It is editable but never repeats.
+    tape.record(event(source, 1, 0, on()), 0, false).unwrap();
+    tape.record(event(source, 1, 40, MidiCaptureEvent::Off), 40, false)
+        .unwrap();
+    let at = |beat| {
+        tempo
+            .beat_to_frame(BeatTime::from_quarters(beat).unwrap())
+            .unwrap()
+    };
+    let mut current = at(1);
+    for pass in 0..MAX_PASSES {
+        let start = current + if pass % 2 == 0 { 6750 } else { 0 };
+        let end = at(3 + 2 * pass as u64);
+        let id = 2 + pass as u64;
+        let attack = MidiCaptureEvent::On {
+            pitch: pass as u8,
+            velocity: 111,
+        };
+        tape.record(event(source, id, start, attack), start, false)
+            .unwrap();
+        tape.record(
+            event(source, id, start + 100, MidiCaptureEvent::Off),
+            start + 100,
+            false,
+        )
+        .unwrap();
+        let launch = tape.overdub_schedule(3, u64::MAX).unwrap();
+        if pass != 0 {
+            let previous = launch.window_at(current).unwrap();
+            assert!(previous.gate(pass + 1).is_none());
+            assert!(previous.gate(pass).is_some());
+        }
+        let window = launch.window_at(end).unwrap();
+        assert!(window.gate(0).is_none());
+        // Snap in source coordinates. Seven fixed-point grid steps
+        // minus two beats differ from one step by two raw ticks.
+        let tick = 7 * BeatTime::from_ratio(1, 3).unwrap().raw() - 2 * BeatTime::ONE.raw();
+        let gate = window.gate(pass + 1).unwrap();
+        assert_eq!(
+            gate.start,
+            if pass % 2 == 0 { tick } else { 0 },
+            "pass {pass}"
+        );
+        assert_eq!(gate.pitch, pass as u8);
+        let selected = || window.attacks(0..u64::MAX);
+        assert!(selected().map(|g| g.start).is_sorted());
+        assert_eq!(selected().count(), pass + 1);
+        assert!(selected().eq(selected()));
+        current = end;
+    }
+    assert!(
+        tape.record(event(source, 900, current, on()), current, false)
+            .is_err()
+    );
+    let last = tape
+        .overdub_schedule(7, u64::MAX)
+        .unwrap()
+        .window_at(current)
+        .unwrap();
+    assert_eq!(last.attacks(0..u64::MAX).count(), MAX_PASSES);
+}
+
+#[test]
+fn invalid_overdub_extents_fail_before_the_first_event() {
+    let valid = OverdubLoop {
+        performance: BeatTime::ZERO,
+        source: BeatTime::ZERO,
+        loop_start: BeatTime::ZERO,
+        loop_end: BeatTime::ONE,
+        passes: 1,
+    };
+    for span in [
+        OverdubLoop { passes: 0, ..valid },
+        OverdubLoop {
+            passes: MAX_PASSES + 1,
+            ..valid
+        },
+        OverdubLoop {
+            loop_start: BeatTime::ONE,
+            ..valid
+        },
+        OverdubLoop {
+            source: BeatTime::ONE,
+            ..valid
+        },
+        OverdubLoop {
+            loop_end: BeatTime::from_raw(1),
+            ..valid
+        },
+        OverdubLoop {
+            performance: BeatTime::from_raw(u64::MAX),
+            ..valid
+        },
+    ] {
+        assert!(
+            Replay::prepare(clock(), None, triplet())
+                .unwrap()
+                .with_overdub(span)
+                .is_err()
+        );
+    }
+}
