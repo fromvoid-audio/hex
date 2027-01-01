@@ -1,7 +1,11 @@
 //! Canonical descendant interval projection and revision-keyed group cache.
 use super::super::arrangement_map::{Interval, append_track_intervals, merge};
 use hex_project::{Project, TrackId};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::BTreeMap,
+    rc::Rc,
+    sync::{Arc, Weak},
+};
 
 #[derive(Default)]
 pub(in crate::editor) struct Group {
@@ -11,6 +15,8 @@ pub(in crate::editor) struct Group {
 #[derive(Default)]
 pub(in crate::editor) struct Cache {
     stamp: Option<(u64, u64)>,
+    // A pending edit preview shares the revision of the project it changes.
+    project: Weak<Project>,
     groups: Rc<BTreeMap<TrackId, Group>>,
 }
 impl Cache {
@@ -18,11 +24,14 @@ impl Cache {
         &mut self,
         generation: u64,
         revision: u64,
-        project: &Project,
+        project: &Arc<Project>,
     ) -> Rc<BTreeMap<TrackId, Group>> {
-        if self.stamp != Some((generation, revision)) {
+        if self.stamp != Some((generation, revision))
+            || !std::ptr::eq(self.project.as_ptr(), Arc::as_ptr(project))
+        {
             self.groups = Rc::new(project_groups(project));
             self.stamp = Some((generation, revision));
+            self.project = Arc::downgrade(project);
         }
         Rc::clone(&self.groups)
     }
@@ -193,19 +202,28 @@ mod tests {
     fn cache_reuses_projection_and_retires_changed_or_replaced_context() {
         let (mut model, _, outer, a) = mixed();
         let mut cache = Cache::default();
-        let original = cache.read(1, 1, model.project());
-        assert!(Rc::ptr_eq(&original, &cache.read(1, 1, model.project())));
+        let project = Arc::new(model.project().clone());
+        let original = cache.read(1, 1, &project);
+        assert!(Rc::ptr_eq(&original, &cache.read(1, 1, &project)));
         let clip = model.project().track(a).unwrap().clips()[0].id();
         model
             .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
             .unwrap();
-        let changed = cache.read(1, 2, model.project());
+        // A pending edit preview has the revision of the project it changes.
+        let preview = Arc::new(model.project().clone());
+        let pending = cache.read(1, 1, &preview);
+        assert_eq!(pending[&outer].blocks[0].start, 48_000);
+        let changed = cache.read(1, 2, &preview);
         assert!(!Rc::ptr_eq(&original, &changed));
         assert_eq!(changed[&outer].blocks[0].start, 48_000);
         assert!(model.undo());
-        let restored = cache.read(1, 3, model.project());
+        let restored = cache.read(1, 3, &Arc::new(model.project().clone()));
         assert_eq!(restored[&outer].blocks, original[&outer].blocks);
-        assert!(cache.read(2, 3, &Project::new(48_000).unwrap()).is_empty());
+        assert!(
+            cache
+                .read(2, 3, &Arc::new(Project::new(48_000).unwrap()))
+                .is_empty()
+        );
     }
     #[test]
     fn hundred_track_projection_is_bounded_and_reused() {
@@ -218,7 +236,8 @@ mod tests {
         }
         let group = group(&mut model, &tracks, "all");
         let mut cache = Cache::default();
-        let first = cache.read(1, 1, model.project());
+        let project = Arc::new(model.project().clone());
+        let first = cache.read(1, 1, &project);
         assert_eq!(first[&group].rows.len(), 100);
         assert_eq!(
             first[&group].blocks,
@@ -227,6 +246,6 @@ mod tests {
                 end: 96_000
             }]
         );
-        assert!(Rc::ptr_eq(&first, &cache.read(1, 1, model.project())));
+        assert!(Rc::ptr_eq(&first, &cache.read(1, 1, &project)));
     }
 }

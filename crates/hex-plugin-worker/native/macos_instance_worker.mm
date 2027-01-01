@@ -68,6 +68,13 @@ int main(int argc, char** argv) {
             [](void* context) { static_cast<CancellationGuardian*>(context)->send_transport_press(); },
             &guardian);
     }
+    if (supervised && !offline) {
+        editor.configure_solo_keys(
+            [](void* context, hex_instance::EditorShortcut shortcut) {
+                static_cast<CancellationGuardian*>(context)->send_shortcut(shortcut);
+            },
+            &guardian);
+    }
     std::optional<wire::Config> config;
     uint32_t failure = Configuration;
     bool accepted = false, normal_stop = false;

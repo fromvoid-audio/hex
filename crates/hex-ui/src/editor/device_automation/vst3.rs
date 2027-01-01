@@ -11,8 +11,66 @@ impl Entry {
         device: DeviceId,
         row: &PluginParameterRow,
     ) -> Option<Self> {
-        let class = row.automation_class?;
-        let kind = DeviceAutomationTarget::Vst3 { parameter: row.id };
+        let target = Self::vst3_target(
+            project,
+            generation,
+            owner,
+            device,
+            row.id,
+            row.automation_class?,
+        )?;
+        Some(Self {
+            target,
+            label: format!("vst3 · {}", hex_session::service::text::verbatim(&row.name)).into(),
+            metadata: EntryMetadata::Vst3 { steps: row.steps },
+            base: AutomationValue::new(row.normalized as f32).ok()?.get(),
+            end: target.lane(project).and_then(automation_extent),
+        })
+    }
+
+    /// Saved lanes have class-stamped normalized values. The controller page
+    /// supplies the parameter name and step count when it becomes available.
+    pub(super) fn saved_vst3(
+        project: &Project,
+        generation: u64,
+        owner: Owner,
+        device: DeviceId,
+        lane: &DeviceAutomation,
+    ) -> Option<Self> {
+        let DeviceAutomationTarget::Vst3 { parameter } = lane.target else {
+            return None;
+        };
+        let target = Self::vst3_target(
+            project,
+            generation,
+            owner,
+            device,
+            parameter,
+            lane.vst3_class?,
+        )?;
+        let base = lane
+            .points
+            .first()
+            .map(|point| point.value)
+            .or_else(|| lane.touch.first()?.steps.first().map(|step| step.value))?;
+        Some(Self {
+            target,
+            label: format!("vst3 · parameter {parameter}").into(),
+            metadata: EntryMetadata::Vst3 { steps: 0 },
+            base: base.get(),
+            end: target.lane(project).and_then(automation_extent),
+        })
+    }
+
+    fn vst3_target(
+        project: &Project,
+        generation: u64,
+        owner: Owner,
+        device: DeviceId,
+        parameter: u32,
+        class: [u8; 16],
+    ) -> Option<Target> {
+        let kind = DeviceAutomationTarget::Vst3 { parameter };
         kind.validate().ok()?;
         let target = Target {
             generation,
@@ -27,13 +85,7 @@ impl Entry {
             inside: inside_group(project, owner, device),
         };
         target.current(project, generation)?;
-        Some(Self {
-            target,
-            label: format!("vst3 · {}", hex_session::service::text::verbatim(&row.name)).into(),
-            metadata: EntryMetadata::Vst3 { steps: row.steps },
-            base: AutomationValue::new(row.normalized as f32).ok()?.get(),
-            end: target.lane(project).and_then(automation_extent),
-        })
+        Some(target)
     }
 }
 
@@ -87,9 +139,11 @@ impl EditorView {
     }
 
     fn install_vst3_lane(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        // The first controller page can arrive before the first worker publication.
+        self.device_automation_state_installed(false);
         let target = entry.target;
         let lanes = &mut self.tracks.automation_view.devices;
-        lanes.replace_main(target.owner, Some(entry.clone()));
+        lanes.replace_main(entry.clone());
         for extra in lanes
             .extra
             .iter_mut()
@@ -215,7 +269,7 @@ impl EditorView {
     }
 }
 
-#[cfg(all(test, not(feature = "ui-test-support")))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use hex_lattice_contract::NativeDeviceState;
@@ -282,6 +336,27 @@ mod tests {
                     NativeDeviceClass::Effect
                 }
             );
+            model
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target: entry.target.kind,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.5).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        }],
+                    },
+                ))
+                .unwrap();
+            let mut reopened = Lanes::default();
+            reopened.sync_authored(model.project(), 4);
+            assert_eq!(
+                reopened.extra.len(),
+                1,
+                "saved plug-in automation needs a row before a controller page arrives"
+            );
+            assert_eq!(reopened.extra[0].target, entry.target);
             assert!(entry.target.current(model.project(), 4).is_some());
             assert!(entry.target.current(model.project(), 5).is_none());
             let mut wrong = row.clone();
