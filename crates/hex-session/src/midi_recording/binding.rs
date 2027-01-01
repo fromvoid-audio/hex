@@ -313,14 +313,14 @@ impl MidiTakeBinding {
             .filter(|device| !device.bypassed())
             .ok_or("midi recording requires an enabled instrument")?;
         require_console_clock(project)?;
-        let session_clip = project
+        let (session_clip, scene) = project
             .session_cells()
             .iter()
             .find_map(|cell| {
                 (cell.track() == track).then_some(cell.content()).and_then(
                     |content| match content {
                         hex_project::SessionCellContent::Midi(item) if item.id() == clip => {
-                            Some(item)
+                            Some((item, cell.scene()))
                         }
                         _ => None,
                     },
@@ -438,6 +438,7 @@ impl MidiTakeBinding {
             input_grid,
             target: MidiTakeTarget::ExistingSession {
                 clip,
+                scene,
                 source: session_clip.source_identity(),
                 origin,
                 clock_anchor,
@@ -501,20 +502,96 @@ impl MidiTakeBinding {
         })
     }
 
-    /// Allocate the callback-owned index from the same clock and grid as
-    /// the editor. The actual start beat is confirmed later by the device.
+    /// Unquantized source frames and the exclusive edge of the clip display.
+    /// Use the same beat anchors as the edit. A held key ends at its attack
+    /// pass's edge, while a new onset on that frame belongs to the next pass.
+    pub fn overdub_preview(&self, first: u64, last: u64) -> Option<(std::ops::Range<u64>, u64)> {
+        let MidiTakeTarget::ExistingSession {
+            clock_anchor,
+            loop_start,
+            loop_end,
+            anchor_perf_beat,
+            anchor_source_beat,
+            pass_end_perf_beat,
+            looping: true,
+            overdub: true,
+            ..
+        } = &self.target
+        else {
+            return None;
+        };
+        let beat = |frame| {
+            anchored_frame_to_beat(&self.tempo, *clock_anchor, frame)
+                .ok()
+                .map(BeatTime::raw)
+        };
+        let at = beat(first)?;
+        let (origin, source) = if first < self.end_frame {
+            (anchor_perf_beat.raw(), anchor_source_beat.raw())
+        } else {
+            let width = loop_end.raw().checked_sub(loop_start.raw())?;
+            let elapsed = at.saturating_sub(pass_end_perf_beat.raw());
+            let mut start = pass_end_perf_beat
+                .raw()
+                .checked_add(elapsed.checked_div(width)? * width)?;
+            // A rounded frame can land just before its exact beat.
+            if let Some(next) = start.checked_add(width)
+                && anchored_beat_to_frame(&self.tempo, *clock_anchor, BeatTime::from_raw(next))
+                    .is_ok_and(|edge| first >= edge)
+            {
+                start = next;
+            }
+            (start, loop_start.raw())
+        };
+        let frame = |pos| self.tempo.beat_to_frame(BeatTime::from_raw(pos)).ok();
+        let limit = frame(loop_end.raw())?;
+        let start =
+            frame(source.checked_add(at.saturating_sub(origin))?)?.min(limit.saturating_sub(1));
+        let end = frame(
+            source
+                .checked_add(beat(last)?.saturating_sub(origin))?
+                .min(loop_end.raw()),
+        )?;
+        Some((start..end.max(start.saturating_add(1)).min(limit), limit))
+    }
+
+    /// Reserve live playback on the same clock and frozen input grid as
+    /// the editor. Only an empty cell or a looping overdub can use this.
     pub fn prepare_console_replay(
         &self,
     ) -> Result<hex_engine::midi_capture::replay::Replay, &'static str> {
-        let MidiTakeTarget::NewSession { clock_anchor, .. } = &self.target else {
-            return Err("midi take does not target an empty console cell");
+        use hex_engine::midi_capture::replay::{MAX_PASSES, OverdubLoop, Replay};
+        let (anchor, span) = match &self.target {
+            MidiTakeTarget::NewSession { clock_anchor, .. } => (*clock_anchor, None),
+            MidiTakeTarget::ExistingSession {
+                clock_anchor,
+                loop_start,
+                loop_end,
+                anchor_perf_beat,
+                anchor_source_beat,
+                looping: true,
+                overdub: true,
+                ..
+            } => (
+                *clock_anchor,
+                Some(OverdubLoop {
+                    performance: *anchor_perf_beat,
+                    source: *anchor_source_beat,
+                    loop_start: *loop_start,
+                    loop_end: *loop_end,
+                    passes: MAX_PASSES,
+                }),
+            ),
+            _ => return Err("midi take does not target a recordable console loop"),
         };
-        hex_engine::midi_capture::replay::Replay::prepare(
-            self.tempo.clone(),
-            *clock_anchor,
-            self.input_grid.clone(),
-        )
-        .map_err(|_| "could not reserve console midi events")
+        let replay = Replay::prepare(self.tempo.clone(), anchor, self.input_grid.clone())
+            .map_err(|_| "could not reserve console midi events")?;
+        match span {
+            Some(span) => replay
+                .with_overdub(span)
+                .map_err(|_| "could not prepare console overdub passes"),
+            None => Ok(replay),
+        }
     }
 
     /// Replace the provisional input binding with the exact half-open
@@ -813,6 +890,7 @@ impl MidiTakeBinding {
             }
             MidiTakeTarget::ExistingSession {
                 clip: clip_id,
+                scene,
                 source,
                 source_start,
                 playback_offset,
@@ -826,7 +904,7 @@ impl MidiTakeBinding {
                     .session_cells()
                     .iter()
                     .find_map(|cell| {
-                        (cell.track() == self.track)
+                        (cell.track() == self.track && cell.scene() == *scene)
                             .then_some(cell.content())
                             .and_then(|content| match content {
                                 hex_project::SessionCellContent::Midi(item)

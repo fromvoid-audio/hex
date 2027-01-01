@@ -94,12 +94,15 @@ impl ClipDrag {
     }
 
     pub(crate) fn alias_copy(&self) -> bool {
-        self.copy_modifier.get() && self.snap_modifier.get()
+        // Shift is tracked from press through release, even with snapping off.
+        // Keep the existing Command modifier on an already moving copy.
+        self.copy_modifier.get()
+            && (self.group.borrow().landmarks.enabled || self.snap_modifier.get())
     }
 
     pub(crate) fn moves_with_chain(&self) -> bool {
         self.copy_modifier.get()
-            && !self.snap_modifier.get()
+            && !self.alias_copy()
             && matches!(
                 self.destination.get(),
                 Some(ClipDropDestination::NewTrack { .. })
