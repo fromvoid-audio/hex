@@ -472,6 +472,23 @@ impl EditorView {
                 );
             }
         }
+        if let Some(badge) = self.recording.health.badge.as_ref() {
+            let role = if badge.warning {
+                theme::PaletteRole::Warning
+            } else {
+                theme::PaletteRole::Muted
+            };
+            bar = bar.child(
+                status_badge(
+                    "console-recording-headroom",
+                    active_theme.color(role),
+                    badge.label.clone(),
+                    badge.detail.clone(),
+                )
+                .cursor_pointer()
+                .on_click(cx.listener(|view, _, _, cx| view.copy_performance_report(cx))),
+            );
+        }
         if let Some(disk_alert) = disk_overload_slot(
             active_theme,
             &self.surfaces.transport.read(cx).state.disk_overload,

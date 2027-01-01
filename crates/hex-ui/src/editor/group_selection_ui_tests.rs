@@ -904,7 +904,7 @@ fn shift_d_starts_a_fresh_cycle_inside_an_existing_loop(cx: &mut TestAppContext)
             .iter()
             .find(|c| c.start() == 144_000)
             .unwrap();
-        assert_eq!(clip.duration(), 48_000);
+        assert_eq!(clip.duration(), 30_000);
         assert_eq!(
             hex_project::AudioViewProjection::new(clip, p.tempo_map())
                 .unwrap()
@@ -964,13 +964,12 @@ fn shift_d_repeats_a_group_in_initial_steps_while_held(cx: &mut TestAppContext) 
             assert_eq!(clip.duration(), 72_000);
         }
     });
-    // Another 24,000 frames would fit. A fresh 72,000-frame step after
-    // release would cross the second selected clip, so both must stay put.
+    // Releasing Shift must not turn a single repeat into a whole-span copy.
     visual.simulate_event(gpui::ModifiersChangedEvent::default());
     visual.simulate_keystrokes("shift-d");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(v.error.is_some());
+        assert!(v.error.is_none(), "{:?}", v.error);
         assert_eq!(v.selected_clip_ids(), [clips[0], clips[2]]);
         for id in [clips[0], clips[2]] {
             assert_eq!(
@@ -981,20 +980,20 @@ fn shift_d_repeats_a_group_in_initial_steps_while_held(cx: &mut TestAppContext) 
                     .clip(id)
                     .unwrap()
                     .duration(),
-                72_000
+                96_000
             );
         }
     });
 }
 
 #[gpui::test]
-fn shift_d_adds_the_initial_length_until_shift_release(cx: &mut TestAppContext) {
+fn shift_d_adds_one_cycle_even_after_shift_release(cx: &mut TestAppContext) {
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let id = clips[2];
     click(&mut visual, id, false);
-    for expected in [48_000, 72_000, 96_000, 192_000] {
-        if expected == 192_000 {
+    for expected in [48_000, 72_000, 96_000, 120_000] {
+        if expected == 120_000 {
             visual.simulate_event(gpui::ModifiersChangedEvent::default());
         }
         visual.simulate_keystrokes("shift-d");
@@ -1100,10 +1099,74 @@ fn shift_d_drains_rapid_presses_and_resets_after_focus_or_selection_changes(
     visual.run_until_parked();
     visual.simulate_keystrokes("shift-d");
     pump(&editor, &mut visual);
-    assert_eq!(length(&visual), 192_000);
+    assert_eq!(length(&visual), 120_000);
     click(&mut visual, clips[0], false);
     click(&mut visual, id, false);
     visual.simulate_keystrokes("shift-d");
     pump(&editor, &mut visual);
-    assert_eq!(length(&visual), 384_000);
+    assert_eq!(length(&visual), 144_000);
+}
+
+#[gpui::test]
+fn shift_d_adds_one_midi_cycle_to_a_partial_repeat_and_undo_keeps_the_notes(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::{MidiCommand, MidiViewResizeOperation};
+    let (_files, handle, editor, _) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let quarters = |n| BeatTime::from_quarters(n).unwrap();
+    let mut edit = |command: MidiCommand| {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone())
+    };
+    let track = edit(MidiCommand::AddMidiTrack {
+        name: "notes".into(),
+    })
+    .tracks()[1]
+        .id();
+    let id = edit(MidiCommand::PlaceMidiClip {
+        track,
+        start: BeatTime::ONE,
+        length: quarters(4),
+    })
+    .track(track)
+    .unwrap()
+    .midi_clips()[0]
+        .id();
+    edit(MidiCommand::AddMidiNote {
+        clip: id,
+        start: BeatTime::ZERO,
+        duration: BeatTime::ONE,
+        pitch: 60,
+        channel: 0,
+        velocity: 100,
+    });
+    edit(MidiCommand::ResizeMidiClipView {
+        clip: id,
+        operation: MidiViewResizeOperation::RepeatOuterEnd { beat: quarters(7) },
+    });
+    click(&mut visual, id, false);
+    for (key, beats) in [
+        ("shift-d", 10),
+        ("shift-d", 14),
+        ("secondary-z", 10),
+        ("secondary-z", 6),
+    ] {
+        visual.simulate_event(gpui::ModifiersChangedEvent::default());
+        visual.simulate_keystrokes(key);
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let project = &v.state.as_ref().unwrap().project;
+            assert_eq!(project.track(track).unwrap().midi_clips().len(), 1);
+            let clip = project.midi_clip(id).unwrap();
+            assert!(clip.looping());
+            assert_eq!(clip.length(), quarters(beats));
+            assert_eq!(clip.source_length(), quarters(4));
+            assert_eq!(clip.notes().len(), 1);
+        });
+    }
 }

@@ -3,7 +3,7 @@
 //! Only view intent and placement cross the handoff. Root owns processors and state.
 use super::*;
 use hex_audio::plugin_worker::{
-    ControllerRequest, NativeWorkerControllerProgress, NativeWorkerControllerQuery,
+    ControllerRequest, EditorShortcut, NativeWorkerControllerProgress, NativeWorkerControllerQuery,
     PluginEditorPosition, PluginEditorState,
 };
 use std::time::{Duration, Instant};
@@ -141,26 +141,28 @@ impl Plugins {
                 .any(|op| op.binding == binding)
     }
 
-    /// Maximum queued stale Space bytes drained from one ineligible editor socket per poll.
-    const MAX_STALE_TRANSPORT_SPACE_DRAIN: usize = 64;
+    /// Maximum queued stale shortcut bytes drained from one ineligible editor socket per poll.
+    const MAX_STALE_SHORTCUT_DRAIN: usize = 64;
 
-    fn transport_space_eligible(&self, source: &Source, generation: u64) -> bool {
-        self.transport_space
-            && source.project_generation == generation
+    fn editor_shortcut_eligible(source: &Source, generation: u64) -> bool {
+        source.project_generation == generation
             && source.accepted
             && !source.retiring
             && source.editor_open
     }
 
-    fn drain_transport_space_with(binding: Binding, take: &mut impl FnMut(Binding) -> bool) {
-        for _ in 0..Self::MAX_STALE_TRANSPORT_SPACE_DRAIN {
-            if !take(binding) {
+    fn drain_editor_shortcuts_with(
+        binding: Binding,
+        take: &mut impl FnMut(Binding) -> Option<EditorShortcut>,
+    ) {
+        for _ in 0..Self::MAX_STALE_SHORTCUT_DRAIN {
+            if take(binding).is_none() {
                 break;
             }
         }
     }
 
-    /// Consume at most one transport Space shortcut from an accepted, open editor
+    /// Consume at most one Hex shortcut from an accepted, open editor
     /// in `generation`.
     ///
     /// Close policy: once an editor is closed (or while opening/reopening before
@@ -168,52 +170,56 @@ impl Plugins {
     /// project generation, any unread bytes on its source-lifetime socket are
     /// drained and discarded so reopening the editor cannot replay an earlier
     /// keypress.
-    pub(in crate::native_audio) fn take_transport_space(
+    pub(in crate::native_audio) fn take_editor_shortcut(
         &self,
         control: &hex_audio::prepared::PublicationControl,
         generation: u64,
-    ) -> bool {
-        self.take_transport_space_with(generation, |binding| {
-            control.take_native_source_transport_space(binding)
+    ) -> Option<EditorShortcut> {
+        self.take_editor_shortcut_with(generation, |binding| {
+            control.take_native_source_editor_shortcut(binding)
         })
     }
 
-    pub(in crate::native_audio) fn drain_ineligible_transport_space(
+    pub(in crate::native_audio) fn drain_ineligible_editor_shortcuts(
         &self,
         control: &hex_audio::prepared::PublicationControl,
         generation: u64,
     ) {
-        self.drain_ineligible_transport_space_with(generation, |binding| {
-            control.take_native_source_transport_space(binding)
+        self.drain_ineligible_editor_shortcuts_with(generation, |binding| {
+            control.take_native_source_editor_shortcut(binding)
         });
     }
 
-    fn take_transport_space_with(
+    fn take_editor_shortcut_with(
         &self,
         generation: u64,
-        mut take: impl FnMut(Binding) -> bool,
-    ) -> bool {
-        let mut triggered = false;
+        mut take: impl FnMut(Binding) -> Option<EditorShortcut>,
+    ) -> Option<EditorShortcut> {
+        let mut pressed = None;
         for source in &self.sources {
-            if self.transport_space_eligible(source, generation) {
-                if !triggered && take(source.binding) {
-                    triggered = true;
+            if Self::editor_shortcut_eligible(source, generation) {
+                if pressed.is_none() {
+                    // An older helper can still reserve Space after the user
+                    // gives that key back to plug-ins.
+                    pressed = take(source.binding).filter(|shortcut| {
+                        self.transport_space || *shortcut != EditorShortcut::TransportToggle
+                    });
                 }
             } else {
-                Self::drain_transport_space_with(source.binding, &mut take);
+                Self::drain_editor_shortcuts_with(source.binding, &mut take);
             }
         }
-        triggered
+        pressed
     }
 
-    fn drain_ineligible_transport_space_with(
+    fn drain_ineligible_editor_shortcuts_with(
         &self,
         generation: u64,
-        mut take: impl FnMut(Binding) -> bool,
+        mut take: impl FnMut(Binding) -> Option<EditorShortcut>,
     ) {
         for source in &self.sources {
-            if !self.transport_space_eligible(source, generation) {
-                Self::drain_transport_space_with(source.binding, &mut take);
+            if !Self::editor_shortcut_eligible(source, generation) {
+                Self::drain_editor_shortcuts_with(source.binding, &mut take);
             }
         }
     }
@@ -588,8 +594,8 @@ impl Plugins {
                 .find(|source| source.binding == binding)
                 .is_some_and(|source| !source.editor_open)
             {
-                Self::drain_transport_space_with(binding, &mut |b| {
-                    control.take_native_source_transport_space(b)
+                Self::drain_editor_shortcuts_with(binding, &mut |b| {
+                    control.take_native_source_editor_shortcut(b)
                 });
             }
         }
@@ -1136,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_and_reopened_editor_discards_stale_transport_space_and_accepts_fresh_press() {
+    fn closed_and_reopened_editor_discards_stale_shortcuts_and_accepts_fresh_press() {
         use std::io::{Read, Write};
         use std::os::unix::net::UnixStream;
 
@@ -1148,10 +1154,13 @@ mod tests {
         let read_socket = |expected: Binding| {
             move |binding: Binding| {
                 if binding != expected {
-                    return false;
+                    return None;
                 }
                 let mut byte = [0_u8; 1];
-                (&*rx).read(&mut byte).ok() == Some(1) && byte == [1]
+                if (&*rx).read(&mut byte).ok() != Some(1) {
+                    return None;
+                }
+                EditorShortcut::from_wire(byte[0])
             }
         };
 
@@ -1185,7 +1194,9 @@ mod tests {
         );
         assert!(!plugins.sources[0].editor_open);
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "closed editor must discard pre-close Space and emit zero toggles"
         );
 
@@ -1193,13 +1204,17 @@ mod tests {
         plugins.queue_editor(binding, context.project_generation, EditorAction::Open);
         assert!(plugins.editor_holds(binding));
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "pending reopen must not replay earlier Space"
         );
         // Even a late byte arriving before Open completes is discarded rather than replayed.
         helper_tx.write_all(&[1, 1]).expect("queue pre-open bytes");
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "pending reopen must drain bytes queued while still closed"
         );
         plugins.finish_editor_action(
@@ -1211,34 +1226,69 @@ mod tests {
         );
         assert!(plugins.sources[0].editor_open);
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "reopened editor without a new keypress must emit zero toggles"
         );
 
         // 3. A fresh Space press in the reopened editor toggles exactly once.
         helper_tx.write_all(&[1]).expect("queue fresh space");
-        assert!(
-            plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+        assert_eq!(
+            plugins.take_editor_shortcut_with(context.project_generation, read_socket(binding)),
+            Some(EditorShortcut::TransportToggle),
             "fresh Space press in reopened editor must toggle once"
         );
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "second poll without another press must not toggle again"
         );
 
-        // 4. Previous project generation cannot toggle current transport and drains stale bytes.
+        // 4. Each solo key keeps its meaning and order, one per poll.
+        helper_tx.write_all(&[2, 3, 4, 5]).expect("queue solo keys");
+        for expected in [
+            EditorShortcut::SoloIsolate,
+            EditorShortcut::SoloToggle,
+            EditorShortcut::SoloClearAll,
+            EditorShortcut::SoloToggleLock,
+        ] {
+            assert_eq!(
+                plugins.take_editor_shortcut_with(context.project_generation, read_socket(binding)),
+                Some(expected)
+            );
+        }
+
+        // 5. Without the Space preference, only the solo keys act.
+        plugins.transport_space = false;
+        helper_tx.write_all(&[1, 2]).expect("queue space and solo");
+        assert_eq!(
+            plugins.take_editor_shortcut_with(context.project_generation, read_socket(binding)),
+            None
+        );
+        assert_eq!(
+            plugins.take_editor_shortcut_with(context.project_generation, read_socket(binding)),
+            Some(EditorShortcut::SoloIsolate)
+        );
+        plugins.transport_space = true;
+
+        // 6. Previous project generation cannot toggle current transport and drains stale bytes.
         helper_tx.write_all(&[1]).expect("queue old-gen space");
         assert!(
-            !plugins
-                .take_transport_space_with(context.project_generation + 1, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation + 1, read_socket(binding))
+                .is_none(),
             "previous project generation must not toggle current transport"
         );
 
-        // 5. Retiring device cannot toggle current transport and drains stale bytes.
+        // 7. Retiring device cannot toggle current transport and drains stale bytes.
         plugins.sources[0].retiring = true;
         helper_tx.write_all(&[1]).expect("queue retiring space");
         assert!(
-            !plugins.take_transport_space_with(context.project_generation, read_socket(binding)),
+            plugins
+                .take_editor_shortcut_with(context.project_generation, read_socket(binding))
+                .is_none(),
             "retired device must not toggle current transport"
         );
     }

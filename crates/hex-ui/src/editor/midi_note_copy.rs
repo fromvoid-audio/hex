@@ -1,4 +1,4 @@
-//! Copy payloads retain musical geometry; the project allocates fresh identities.
+//! Copied and split notes retain musical geometry; the project allocates fresh identities.
 //! Canonical overwrite, source growth and history remain in the existing edit.
 use super::{
     EditorView,
@@ -6,6 +6,7 @@ use super::{
 };
 use hex_project::{
     BeatTime, ClipId, Command, MidiCommand, MidiExpressiveNoteInsert, MidiNote, MidiNoteInsert,
+    NoteExpression, NoteExpressionPoint,
 };
 use hex_session::service::Request;
 
@@ -142,8 +143,41 @@ fn paste_notes(
     })
 }
 
+// Curves use note-relative offsets. Keep the interpolated value on both
+// sides of a crossing segment without duplicating an existing point.
+fn split_expression(
+    initial: NoteExpression,
+    points: &[NoteExpressionPoint],
+    at: BeatTime,
+) -> (
+    Vec<NoteExpressionPoint>,
+    NoteExpression,
+    Vec<NoteExpressionPoint>,
+) {
+    let value = super::midi_expression_ui::evaluate_note_expression_curve(initial, points, at);
+    let (before, after) = points.split_at(points.partition_point(|p| p.offset < at));
+    let mut left = before.to_vec();
+    let mut right = after.to_vec();
+    if let Some(first) = after.first() {
+        let boundary = NoteExpressionPoint {
+            offset: at,
+            pitch_offset_cents: value.pitch_offset_cents,
+            timbre: value.timbre,
+            pressure: value.pressure,
+        };
+        left.push(boundary);
+        if !before.is_empty() && first.offset > at {
+            right.insert(0, boundary);
+        }
+    }
+    for point in &mut right {
+        point.offset = BeatTime::from_raw(point.offset.raw() - at.raw());
+    }
+    (left, value, right)
+}
+
 impl EditorView {
-    fn piano_clipboard_ready(&self) -> bool {
+    fn piano_note_edit_ready(&self) -> bool {
         let editor = &self.midi_editor;
         self.audio_detail.clip_view_open
             && !self.device_panel.active
@@ -162,8 +196,60 @@ impl EditorView {
             && editor.stroke.is_none()
     }
 
+    pub(super) fn split_piano_notes(&mut self) {
+        if !self.piano_note_edit_ready() || self.midi_canvas_edit_blocked() {
+            return;
+        }
+        let (Some(clip), Some(source), Some(cursor)) = (
+            self.detail_midi_clip_data(),
+            self.midi_clip(),
+            self.midi_editor.marker,
+        ) else {
+            return;
+        };
+        let mut remove = Vec::new();
+        let mut insert = Vec::new();
+        for note in source.notes() {
+            let offset = cursor.saturating_sub(note.start().raw());
+            if offset == 0 || offset >= note.duration().raw() {
+                continue;
+            }
+            let at = BeatTime::from_raw(offset);
+            let (left_points, value, right_points) =
+                split_expression(note.expression(), note.expression_points(), at);
+            let left = MidiExpressiveNoteInsert {
+                active: note.active(),
+                start: note.start(),
+                duration: at,
+                pitch: note.pitch(),
+                channel: note.channel(),
+                velocity: note.velocity(),
+                expression: note.expression(),
+                expression_points: left_points,
+            };
+            let right = MidiExpressiveNoteInsert {
+                start: BeatTime::from_raw(cursor),
+                duration: BeatTime::from_raw(note.duration().raw() - offset),
+                expression: value,
+                expression_points: right_points,
+                ..left
+            };
+            remove.push(note.id());
+            insert.extend([left, right]);
+        }
+        if !remove.is_empty() {
+            self.enqueue(Request::Edit(Command::from(
+                MidiCommand::EditMidiNotesWithExpression {
+                    clip,
+                    remove,
+                    insert,
+                },
+            )));
+        }
+    }
+
     pub(super) fn copy_piano_notes(&mut self) {
-        if !self.piano_clipboard_ready() {
+        if !self.piano_note_edit_ready() {
             return;
         }
         let Some(source) = self.midi_clip() else {
@@ -196,7 +282,7 @@ impl EditorView {
     }
 
     pub(super) fn paste_piano_notes(&mut self) {
-        if !self.piano_clipboard_ready() {
+        if !self.piano_note_edit_ready() {
             return;
         }
         let (Some(clip), Some(source)) = (self.detail_midi_clip_data(), self.midi_clip()) else {
@@ -262,5 +348,29 @@ impl EditorView {
             }
             Err(error) => self.error = Some(error.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_on_an_expression_point_keeps_one_endpoint_in_each_half() {
+        let point = |ticks, pressure| NoteExpressionPoint {
+            offset: BeatTime::from_raw(ticks),
+            pitch_offset_cents: -23,
+            timbre: 45,
+            pressure,
+        };
+        let points = [point(0, 5), point(3, 80), point(8, 15)];
+        let (left, value, right) =
+            split_expression(NoteExpression::default(), &points, BeatTime::from_raw(3));
+        assert_eq!(left, points[..2]);
+        assert_eq!(
+            (value.pitch_offset_cents, value.timbre, value.pressure),
+            (-23, 45, 80)
+        );
+        assert_eq!(right, [point(0, 80), point(5, 15)]);
     }
 }
