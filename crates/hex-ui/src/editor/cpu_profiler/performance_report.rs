@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::time::SystemTime;
 
 impl EditorView {
-    pub(super) fn copy_performance_report(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::editor) fn copy_performance_report(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut text = self.miss_report_text(None).unwrap_or_else(|| {
             format!("{}\naudio status unavailable", miss_report::build_header())
@@ -45,6 +45,7 @@ impl EditorView {
                 status.stream_readiness_refused.load(Acquire)
             );
         }
+        self.write_console_diagnostics(&mut text);
         let meter = &self.diagnostics.cpu_meter;
         if let Some(avg) = meter.average_percent() {
             let _ = writeln!(

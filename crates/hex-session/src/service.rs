@@ -34,14 +34,14 @@ mod saved_track;
 pub use hex_storage::copy_browser_entry;
 pub use hex_storage::library_item::Kind as LibraryItemKind;
 pub use hex_storage::project_folder::{
-    is_root as is_project_folder, rename as rename_project_folder,
+    is_root as is_project_folder, recording_space, rename as rename_project_folder,
 };
 /// Save As filename admission for the recovery files storage keeps beside a project.
 pub use hex_storage::project_name;
 /// Verbatim spans keep paths case-sensitive in lowercase status and error text.
 pub use hex_storage::text;
 use hex_tuning::ProjectTuning;
-pub use saved_track::{SavedTrack, saved_project_tracks};
+pub use saved_track::{LibraryClipPreview, SavedTrack, saved_project_tracks};
 mod arrangement_edit_views;
 mod arrangement_sections;
 mod clip_paint;
@@ -150,6 +150,7 @@ pub use retiring_plugin_editor::{
     RetiringEditorBatch, RetiringEditorCloseBlocker, RetiringEditorEvent, RetiringEditorEventKind,
     RetiringEditorReplayCompletion, RetiringEditorReplayDisposition, RetiringEditorReplayMode,
 };
+mod postponed_save;
 mod project_save;
 pub use project_save::sample_take_root;
 mod recording_barrier;
@@ -287,6 +288,8 @@ mod controller_input_tests;
 mod device_clipboard_tests;
 #[cfg(test)]
 mod midi_recording_tests;
+#[cfg(test)]
+mod postponed_save_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

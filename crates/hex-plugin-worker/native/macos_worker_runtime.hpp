@@ -393,12 +393,13 @@ public:
         } catch (...) { ::close(channel); channel = -1; return false; }
         return true;
     }
-    // Reverse direction only. Never stall the AppKit lane or encode a
-    // transport key as a cancellation, controller or audio message.
-    void send_transport_press() const {
-        const uint8_t press = 1;
+    // Reverse direction only. Never stall the AppKit lane or encode an
+    // editor shortcut as a cancellation, controller or audio message.
+    void send_shortcut(hex_instance::EditorShortcut shortcut) const {
+        const auto press = static_cast<uint8_t>(shortcut);
         if (channel >= 0) (void)::send(channel, &press, 1, MSG_DONTWAIT);
     }
+    void send_transport_press() const { send_shortcut(hex_instance::EditorShortcut::TransportToggle); }
     ~CancellationGuardian() {
         if (channel < 0) return;
         complete.store(true, std::memory_order_release);
