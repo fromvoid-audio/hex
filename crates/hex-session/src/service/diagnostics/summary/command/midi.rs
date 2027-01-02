@@ -111,6 +111,12 @@ pub(super) fn midi_command(value: &MidiCommand) -> Description {
         MidiCommand::AddMidiNotesWithExpression { clip, notes } => {
             describe!("add_midi_notes_with_expression"; ["clip" => clip.value(), "notes_count" => notes.len()]; omitted="")
         }
+        MidiCommand::SetMidiGenerator { clip, generator } => {
+            describe!("set_midi_generator"; ["clip" => clip.value(), "enabled" => generator.is_some()]; omitted="")
+        }
+        MidiCommand::BakeMidiGenerator { clip } => {
+            describe!("bake_midi_generator"; ["clip" => clip.value()]; omitted="")
+        }
         MidiCommand::SetMidiPatternMode { clip, enabled } => {
             describe!("set_midi_pattern_mode"; ["clip" => clip.value(), "enabled" => enabled]; omitted="")
         }

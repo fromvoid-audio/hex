@@ -13,6 +13,7 @@ mod roll_paint;
 mod timing_guide;
 
 pub(super) struct RollPaintInput {
+    ghosts: std::sync::Arc<[hex_project::MidiNoteInsert]>,
     references: Option<std::sync::Arc<[crate::editor::midi_scene::InsertGeometry]>>,
     selection_edges: crate::editor::selection_edges::Edges,
     pub(super) entity: gpui::Entity<EditorView>,
@@ -100,6 +101,13 @@ impl EditorView {
                 crate::editor::midi_source_controls::SourceValues::for_clip(&state.project, clip_id)
             })?;
         let owner = (self.project_generation, clip_id);
+        let ghosts = match self.midi_editor.ghosts.get(owner, state.revision, source) {
+            Ok(notes) => notes,
+            Err(error) => {
+                self.error = Some(error.0.into());
+                Default::default()
+            }
+        };
         let grid_height = self.piano_grid_height();
         if self.midi_editor.piano_view_clip != Some(owner) {
             let cycle = source_values.active_loop();
@@ -142,11 +150,15 @@ impl EditorView {
             // Keep the familiar row scale if it shows material. On first open
             // only, bring an entirely offscreen phrase into the same time view.
             let mut range: Option<(u8, u8)> = None;
-            for note in source.notes().iter().filter(|note| {
-                note.start().raw() < end
-                    && note.start().raw().saturating_add(note.duration().raw()) > start
-            }) {
-                let pitch = note.pitch();
+            for (_, _, pitch) in source
+                .notes()
+                .iter()
+                .map(|n| (n.start(), n.duration(), n.pitch()))
+                .chain(ghosts.iter().map(|n| (n.start, n.duration, n.pitch)))
+                .filter(|(at, duration, _)| {
+                    at.raw() < end && at.raw().saturating_add(duration.raw()) > start
+                })
+            {
                 if self.midi_editor.piano_pitch.contains(pitch) {
                     range = None;
                     break;
@@ -184,7 +196,7 @@ impl EditorView {
         if source.pattern_mode() && self.pattern_available() {
             return Some(self.pattern_panel(clip_id, source_values, source, cx));
         }
-        self.refresh_fold(revision, source);
+        self.refresh_fold(revision, source, &ghosts);
         let beat_start = self.midi_editor.piano_beat_start;
         let beat_span = self.midi_editor.piano_beat_span;
         let pitch = self.midi_editor.piano_pitch;
@@ -358,6 +370,7 @@ impl EditorView {
         let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let playhead_raw_span = beat_span.raw();
         let paint_input = RollPaintInput {
+            ghosts,
             references,
             selection_edges: self.note_selection_edges(key, notes),
             entity: entity.clone(),

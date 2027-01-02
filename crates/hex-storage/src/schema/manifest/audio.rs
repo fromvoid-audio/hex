@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod aliases;
 mod clips;
+mod generator;
 mod midi;
 mod session;
 mod timing;

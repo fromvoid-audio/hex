@@ -114,6 +114,9 @@ fn materialize_overwrite_ranges_inner(
     ranges: &[(u64, u64)],
     frame_clipping: Option<&crate::TempoMap>,
 ) -> Result<Vec<MidiClip>, Invalid> {
+    if !ranges.is_empty() {
+        original.require_baked()?;
+    }
     let mut fragments = Vec::new();
     fragments
         .try_reserve_exact(ranges.len())
@@ -152,6 +155,7 @@ fn materialize_overwrite_ranges_inner(
                 }),
                 one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
                 pattern_mode: original.source.pattern_mode,
+                generator: None,
                 pattern_lengths: original.source.pattern_lengths.clone(),
                 source_start: BeatTime::ZERO,
                 loop_start: BeatTime::ZERO,

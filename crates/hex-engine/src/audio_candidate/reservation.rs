@@ -109,7 +109,13 @@ impl AudioCandidateReservationQuote {
                 counts.add(Kind::Sampler, 1)?;
             }
             for clip in track.midi_clips() {
-                counts.add(Kind::MidiNote, clip.notes().len())?;
+                counts.add(
+                    Kind::MidiNote,
+                    clip.source()
+                        .playback_notes()
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?
+                        .len(),
+                )?;
             }
             counts.add(Kind::Device, track.devices().len())?;
             counts.add(Kind::Point, track.gain_envelope().len())?;

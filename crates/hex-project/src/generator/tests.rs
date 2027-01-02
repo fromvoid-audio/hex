@@ -99,3 +99,86 @@ fn changing_seed_changes_the_walk_and_zero_density_rests() {
     g.set(Control::Density, 0, None).unwrap();
     assert!(g.notes(end, &[]).unwrap().is_empty());
 }
+
+#[test]
+fn live_layer_and_bake_are_reversible_without_rewriting_authored_notes() {
+    use crate::{Created, Editor, MidiCommand, Project};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let Created::Clip(clip) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    editor
+        .execute(
+            MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 48,
+                channel: 3,
+                velocity: 90,
+            }
+            .into(),
+        )
+        .unwrap();
+    let authored = editor.project().midi_source(clip).unwrap().notes()[0].clone();
+    let mut g = Generator::new(Kind::Orbit);
+    g.set(Control::Root, 60, Some(BeatTime::ONE)).unwrap();
+    editor
+        .execute(
+            MidiCommand::SetMidiGenerator {
+                clip,
+                generator: Some(g.clone()),
+            }
+            .into(),
+        )
+        .unwrap();
+    let live = editor.project().clone();
+    let source = live.midi_source(clip).unwrap();
+    assert_eq!(source.generator(), Some(&g));
+    assert_eq!(source.notes(), std::slice::from_ref(&authored));
+    let ghosts = source.generated_notes().unwrap();
+    assert_eq!(ghosts.len(), 4);
+    assert_eq!(Project::from_snapshot(live.snapshot()).unwrap(), live);
+    editor
+        .execute(MidiCommand::BakeMidiGenerator { clip }.into())
+        .unwrap();
+    let baked = editor.project().clone();
+    let source = baked.midi_source(clip).unwrap();
+    assert!(source.generator().is_none());
+    assert_eq!(source.notes()[0], authored);
+    assert_eq!(source.notes().len(), ghosts.len() + 1);
+    for (n, ghost) in source.notes()[1..].iter().zip(ghosts) {
+        assert_eq!(
+            (n.start(), n.duration(), n.pitch(), n.velocity()),
+            (ghost.start, ghost.duration, ghost.pitch, ghost.velocity)
+        );
+    }
+    assert!(editor.undo());
+    // Undo restores musical state while keeping allocated identities retired.
+    let mut expected = live.snapshot();
+    expected.next_id = baked.next_identity();
+    assert_eq!(editor.project().snapshot(), expected);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &baked);
+}

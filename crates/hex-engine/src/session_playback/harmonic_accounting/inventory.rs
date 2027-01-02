@@ -139,6 +139,7 @@ pub(super) fn revision(shape: &Shape, held: bool, first_id: u64) -> Arc<Prepared
                     playback_offset_raw: 0,
                     one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                     pattern_mode: false,
+                    generator: None,
                     pattern_lengths: Vec::new(),
                     volume: hex_project::MidiClipVolume::default(),
                     name: "clip".into(),

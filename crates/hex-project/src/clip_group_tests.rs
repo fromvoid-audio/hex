@@ -1582,6 +1582,7 @@ fn group_bounds_occurrence_enumeration_for_minimum_retained_tail() {
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             pattern_mode: false,
+            generator: None,
             pattern_lengths: Vec::new(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,

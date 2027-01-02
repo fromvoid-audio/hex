@@ -1108,6 +1108,7 @@ fn mixed_audio_midi_project(source_start: u64, source_end: u64) -> Project {
             playback_offset_raw: 0,
             one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
             pattern_mode: false,
+            generator: None,
             pattern_lengths: Vec::new(),
             volume: hex_project::MidiClipVolume::default(),
             name: "clip".into(),
@@ -1151,6 +1152,7 @@ fn mixed_audio_midi_project(source_start: u64, source_end: u64) -> Project {
             source: MidiSourceSnapshot {
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                 pattern_mode: false,
+                generator: None,
                 pattern_lengths: Vec::new(),
                 source_length_raw: 4 << 32,
                 source_start_raw: 0,
@@ -1312,6 +1314,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
                 playback_offset_raw: 0,
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                 pattern_mode: false,
+                generator: None,
                 pattern_lengths: Vec::new(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),
@@ -1361,6 +1364,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
                     source: MidiSourceSnapshot {
                         one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                         pattern_mode: false,
+                        generator: None,
                         pattern_lengths: Vec::new(),
                         source_length_raw: 32 << 32,
                         source_start_raw: 0,

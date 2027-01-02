@@ -10,6 +10,7 @@ pub(super) fn paint_roll_content(
     cx: &mut App,
 ) -> Option<(crate::editor::midi_stroke::StrokeContext, BeatTime)> {
     let RollPaintInput {
+        ghosts,
         references,
         selection_edges,
         entity,
@@ -317,6 +318,29 @@ pub(super) fn paint_roll_content(
                 window.record_debug_bounds("midi-reference-note", body.bounds);
                 window.paint_quad(body);
             }
+        }
+    }
+    // Keep these out of the hit index and draw editable notes on top.
+    let accent = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Secondary)));
+    for rect in ghosts
+        .iter()
+        .filter_map(|n| canvas_scene.insert_geometry(*n))
+    {
+        let (y, h) = note_band(rect.y);
+        if let Some(body) = note_quad(
+            rect.x * width,
+            y,
+            rect.width * width,
+            h,
+            (true, true),
+            accent.opacity(0.30),
+        ) {
+            #[cfg(all(test, feature = "ui-test-support"))]
+            window.record_debug_bounds("midi-generator-ghost", body.bounds);
+            window.paint_quad(
+                body.border_widths(px(1.))
+                    .border_color(accent.opacity(0.85)),
+            );
         }
     }
     let insert_prefix = draw_stroke
