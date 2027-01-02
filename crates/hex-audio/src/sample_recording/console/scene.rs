@@ -297,6 +297,9 @@ mod tests {
             .prepare_scene(4, grid, 8, None, &mut reader, &[2, 1, 7, 5])
             .unwrap();
         assert_eq!(cells.len(), 4);
+        let room = control.console_capacity(0);
+        assert!(room.multi_track);
+        assert_eq!((room.free_loops, room.free_cells), (12, 0));
         assert_eq!(reader.scene_inputs.len(), 4);
         assert!(reader.ready());
         for at in [8, 12] {
