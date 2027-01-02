@@ -182,6 +182,14 @@ impl SessionPerformanceCapture {
         }
     }
 
+    /// Keep a track subset for explicit recovery. Preserve the same clock,
+    /// launch order and any known gaps in both parts of a split.
+    pub fn retain_tracks(&mut self, keep: impl Fn(TrackId) -> bool) {
+        self.routes.retain(|track, _| keep(*track));
+        self.changed.retain(|track| keep(*track));
+        self.events.retain(|event| keep(event.track));
+    }
+
     /// Place the take on the timeline of the current project.
     pub fn resolve(
         &self,
