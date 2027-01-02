@@ -123,6 +123,7 @@ fn midi_clip(
         playback_offset_raw: 0,
         one_shot_boundary: MidiOneShotBoundary::SourceEnd,
         pattern_mode: false,
+        generator: None,
         pattern_lengths: Vec::new(),
         volume: MidiClipVolume::default(),
         name: name.to_owned(),
@@ -557,6 +558,7 @@ pub(super) fn build_session(
                 source: MidiSourceSnapshot {
                     one_shot_boundary: MidiOneShotBoundary::SourceEnd,
                     pattern_mode: false,
+                    generator: None,
                     pattern_lengths: Vec::new(),
                     source_length_raw: beat(8, 1)?.raw(),
                     source_start_raw: 0,

@@ -229,6 +229,7 @@ fn same_pattern(a: &MidiClip, b: &MidiClip) -> bool {
         && a.loop_end() == b.loop_end()
         && a.one_shot_boundary() == b.one_shot_boundary()
         && a.pattern_mode() == b.pattern_mode()
+        && a.generator() == b.generator()
         && a.pattern_lengths() == b.pattern_lengths()
         && a.expression_lanes() == b.expression_lanes()
         && a.notes().len() == b.notes().len()
@@ -371,6 +372,9 @@ pub(crate) fn midi_span(
     count: usize,
 ) -> Result<MidiClip, Invalid> {
     let first = clips.first().ok_or(Invalid("no midi clips selected"))?;
+    for clip in &clips {
+        clip.require_baked()?;
+    }
     // Use the largest scalar, keeping each scaled curve within its 0..=4 domain.
     let merged_gain = clips
         .iter()

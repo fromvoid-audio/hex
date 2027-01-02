@@ -368,6 +368,7 @@ fn materialize_shifted_midi(
     id: ClipId,
     expanded_notes: &mut usize,
 ) -> Result<MidiClip, Invalid> {
+    original.require_baked()?;
     let source_start_frame = frames.start;
     let source_end_frame = frames.end;
     let destination_end_frame = source_end_frame
@@ -503,6 +504,7 @@ fn materialize_shifted_midi(
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             pattern_mode: original.source.pattern_mode,
+            generator: None,
             pattern_lengths: original.source.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,

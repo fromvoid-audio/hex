@@ -41,6 +41,7 @@ pub struct MidiSource {
     pub(crate) looping: bool,
     pub(crate) one_shot_boundary: MidiOneShotBoundary,
     pub(crate) pattern_mode: bool,
+    pub(crate) generator: Option<Arc<crate::generator::Generator>>,
     pub(crate) pattern_lengths: Vec<(u8, u16)>,
 }
 
@@ -106,6 +107,16 @@ impl MidiSourceIdentity {
                     .capacity()
                     .checked_mul(std::mem::size_of::<(u8, u16)>())?,
             )?
+            .checked_add(match self.0.generator() {
+                Some(g) => std::mem::size_of::<crate::generator::Generator>()
+                    .checked_add(3 * std::mem::size_of::<usize>())?
+                    .checked_add(g.moves.capacity().checked_mul(std::mem::size_of::<(
+                        BeatTime,
+                        crate::generator::Control,
+                        u8,
+                    )>())?)?,
+                None => 0,
+            })?
             .checked_add(note_expr_bytes)?
             .checked_add(lane_bytes)?
             .checked_add(4usize.checked_mul(std::mem::size_of::<usize>())?)?
@@ -136,6 +147,27 @@ impl std::hash::Hash for MidiSourceIdentity {
 }
 
 impl MidiSource {
+    pub fn generator(&self) -> Option<&crate::generator::Generator> {
+        self.generator.as_deref()
+    }
+
+    /// The editable note list never contains the generator's projection.
+    pub fn generated_notes(&self) -> Result<Vec<crate::MidiNoteInsert>, Invalid> {
+        match self.generator() {
+            Some(g) => g.notes(self.source_length(), self.notes()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub(crate) fn require_baked(&self) -> Result<(), Invalid> {
+        if self.generator.is_some() {
+            return Err(Invalid(
+                "bake midi or remove the generator before transforming this source",
+            ));
+        }
+        Ok(())
+    }
+
     /// Largest supported per-pad cycle, measured in sixteenth-note trigs.
     pub const MAX_PATTERN_TRIGS: u16 = 4096;
 
@@ -185,6 +217,7 @@ impl MidiSource {
                 .map(BeatTime::from_raw)
                 .ok_or(Invalid("midi source prefix overflow"))
         };
+        self.require_baked()?;
         let length = shifted(self.source_length)?;
         self.source_start = shifted(self.source_start)?;
         self.loop_start = shifted(self.loop_start)?;
@@ -238,6 +271,9 @@ impl MidiSource {
     }
     /// Shared finite projection for Arrangement and Session preparation.
     pub fn playback_for_duration(&self, duration: BeatTime) -> Result<MidiSourcePlayback, Invalid> {
+        if let Some(g) = self.generator() {
+            g.validate(self.source_length)?;
+        }
         validate_source_boundary(
             self.source_length,
             self.source_start,
@@ -270,6 +306,7 @@ impl MidiSource {
             looping: false,
             one_shot_boundary: MidiOneShotBoundary::SourceEnd,
             pattern_mode: false,
+            generator: None,
             pattern_lengths: Vec::new(),
         }
     }

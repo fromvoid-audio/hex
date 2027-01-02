@@ -405,6 +405,9 @@ pub(super) fn restore_content(
         let loop_start = crate::BeatTime::from_raw(clip.loop_start_raw);
         let loop_end = crate::BeatTime::from_raw(clip.loop_end_raw);
         crate::midi::validate_clip(start, length)?;
+        if let Some(g) = &clip.generator {
+            g.validate(source_length)?;
+        }
         crate::midi::validate_source_boundary(
             source_length,
             source_start,
@@ -487,6 +490,7 @@ pub(super) fn restore_content(
                 }),
                 one_shot_boundary: clip.one_shot_boundary,
                 pattern_mode: clip.pattern_mode,
+                generator: clip.generator.map(std::sync::Arc::new),
                 pattern_lengths: crate::MidiSource::validated_pattern_lengths(
                     clip.pattern_lengths,
                 )?,
