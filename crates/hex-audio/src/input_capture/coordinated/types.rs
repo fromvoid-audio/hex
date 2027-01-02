@@ -25,6 +25,13 @@ pub(super) struct PrerollOrder {
 }
 
 impl PrerollOrder {
+    pub(super) fn starting_at(sequence: u64) -> Self {
+        Self {
+            sequence,
+            previous: None,
+        }
+    }
+
     pub(super) fn accept(&mut self, block: &Block<cpal::StreamInstant>) -> bool {
         let count = block.frames;
         let valid = count > 0

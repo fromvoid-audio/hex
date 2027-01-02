@@ -69,14 +69,46 @@ pub(crate) struct Take {
     monitor_failed: AtomicBool,
     overdub: Option<overdub::Overdub>,
     sealed: AtomicBool,
-    samples: Box<[AtomicU64]>,
+    frames: usize,
+    // The writer initializes every lane before RUNNING. Render only reads
+    // an already published slice and never waits on the initializer.
+    samples: std::sync::OnceLock<Box<[AtomicU64]>>,
     published: AtomicU64,
     limit_reached: AtomicBool,
     voice_pressure: Option<hex_engine::midi_capture::replay::VoicePressure>,
 }
 
 impl Take {
+    #[cfg(test)]
     fn new(
+        rate: u32,
+        track: u64,
+        scene: u64,
+        generation: u64,
+        epoch: u64,
+        first: Option<u64>,
+    ) -> Result<Self, Invalid> {
+        let take = Self::pending(rate, track, scene, generation, epoch, first)?;
+        take.reserve_samples()?;
+        Ok(take)
+    }
+
+    fn reserve_samples(&self) -> Result<(), Invalid> {
+        if self.midi || self.samples.get().is_some() {
+            return Ok(());
+        }
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(self.frames)
+            .map_err(|_| Invalid("could not reserve recording playback"))?;
+        samples.resize_with(self.frames, || AtomicU64::new(0));
+        // A Reader is owned by a single writer. Even an accidental second
+        // preparation cannot replace storage used by a sounding loop.
+        let _ = self.samples.set(samples.into_boxed_slice());
+        Ok(())
+    }
+
+    fn pending(
         rate: u32,
         track: u64,
         scene: u64,
@@ -90,11 +122,6 @@ impl Take {
         } else {
             audio_frames(rate).ok_or(Invalid("invalid loop buffer size"))?
         };
-        let mut samples = Vec::new();
-        samples
-            .try_reserve_exact(n)
-            .map_err(|_| Invalid("could not reserve recording playback"))?;
-        samples.resize_with(n, || AtomicU64::new(0));
         let serial = sequence::serial()?;
         Ok(Self {
             sequence: sequence::Sequence::default(),
@@ -121,7 +148,8 @@ impl Take {
             monitor_failed: AtomicBool::new(false),
             overdub: None,
             sealed: AtomicBool::new(false),
-            samples: samples.into_boxed_slice(),
+            frames: n,
+            samples: std::sync::OnceLock::new(),
             writer: Default::default(),
             published: AtomicU64::new(0),
             limit_reached: AtomicBool::new(false),
@@ -287,7 +315,7 @@ impl Take {
     }
 
     pub(super) fn reserved_audio_frames(&self) -> u64 {
-        self.samples.len() as u64
+        self.frames as u64
     }
 
     pub(crate) fn available(&self) -> u64 {
@@ -299,7 +327,7 @@ impl Take {
     pub(crate) fn write(&self, offset: u64, frames: &[Frame]) -> bool {
         let Some(end) = offset
             .checked_add(frames.len() as u64)
-            .filter(|&end| end <= self.samples.len() as u64)
+            .filter(|&end| end <= self.frames as u64)
         else {
             return false;
         };
@@ -310,10 +338,10 @@ impl Take {
         if !self.midi && offset < published {
             return end <= published;
         }
-        for (pair, &[l, r]) in self.samples[offset as usize..end as usize]
-            .iter()
-            .zip(frames)
-        {
+        let Some(samples) = self.samples.get() else {
+            return false;
+        };
+        for (pair, &[l, r]) in samples[offset as usize..end as usize].iter().zip(frames) {
             pair.store(
                 u64::from(l.to_bits()) | (u64::from(r.to_bits()) << 32),
                 Relaxed,
@@ -326,7 +354,11 @@ impl Take {
     }
 
     fn sample(&self, pos: u64) -> Frame {
-        let pair = self.samples[pos as usize].load(Relaxed);
+        let samples = self
+            .samples
+            .get()
+            .expect("published audio has a prepared buffer");
+        let pair = samples[pos as usize].load(Relaxed);
         [
             f32::from_bits(pair as u32),
             f32::from_bits((pair >> 32) as u32),
@@ -358,14 +390,14 @@ impl Take {
             return;
         }
         let start = self.start.load(Acquire);
-        if frame.saturating_sub(start) < (audio.samples.len() - FRAMES) as u64 {
+        if frame.saturating_sub(start) < (audio.frames - FRAMES) as u64 {
             return;
         }
         let Some((cut, beat)) = resolve(LaunchQuantization::Immediate) else {
             self.cancel();
             return;
         };
-        if cut != frame || cut.saturating_sub(start) > audio.samples.len() as u64 {
+        if cut != frame || cut.saturating_sub(start) > audio.frames as u64 {
             self.cancel();
             return;
         }
@@ -398,7 +430,7 @@ impl Take {
     pub(super) fn write_routed(&self, offset: u64, packet: &Packet, range: std::ops::Range<usize>) {
         // A timing observation without routed feeds has no authority to
         // publish samples. The input drain owns that range.
-        if self.gains.is_empty() || range.is_empty() || offset >= self.samples.len() as u64 {
+        if self.gains.is_empty() || range.is_empty() || offset >= self.frames as u64 {
             return;
         }
         let mut mix = [[0.0; 2]; FRAMES];
@@ -532,6 +564,21 @@ impl hex_engine::session_playback::RecordedTrackSource for Source {
             launch_beat,
             stop_frame: self.take.stop_at.load(Acquire),
         })
+    }
+}
+
+impl Reader {
+    pub(super) fn reserve_console_audio(&self) -> Result<(), Invalid> {
+        let Some(root) = self.scene_owner.as_ref().or(self.console.as_ref()) else {
+            return Ok(());
+        };
+        for lane in root.lanes() {
+            if self.state.load(Acquire) != PENDING || lane.cancelled.load(Acquire) {
+                return Err(Invalid("recording was cancelled before it started"));
+            }
+            lane.reserve_samples()?;
+        }
+        Ok(())
     }
 }
 
@@ -1305,7 +1352,7 @@ mod tests {
         });
         assert_eq!(take.length(), Some(n + 12));
         assert!(take.limit_reached.load(Acquire));
-        assert!(!take.write(2, &vec![[1.; 2]; take.samples.len()]));
+        assert!(!take.write(2, &vec![[1.; 2]; take.frames]));
         assert_eq!(take.available(), 2);
     }
 }
