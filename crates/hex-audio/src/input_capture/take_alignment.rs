@@ -122,7 +122,7 @@ pub(super) fn align_audible_take_in_loop(
         delay = Some(actual);
         let mut position = 0_u64;
         let mut timeline_end = previous.map(|(_, _, end)| end);
-        for span in packet.timing {
+        for span in packet.timing.iter() {
             if span.take_start != position
                 || timeline_end.is_some_and(|end| {
                     end != span.timeline_start && !wraps(region, end, span.timeline_start)
@@ -186,12 +186,12 @@ fn input_stopped(take: &InputTake) -> Result<(), TakeAlignmentError> {
 
 fn input_continuous(take: &InputTake) -> Result<(), TakeAlignmentError> {
     let rate = take.sample_rate;
-    if take.timing.is_empty() || take.timing.len() > super::take::MAX_TIMING {
+    if take.timing.is_empty() || take.timing.len() > super::input_timings::MAX_TIMING {
         return Err(TakeAlignmentError::InvalidInput);
     }
     let mut expected_take = 0_u64;
     let mut previous_input: Option<super::InputTiming> = None;
-    for input in &take.timing {
+    for input in take.timing.iter() {
         if input.frames == 0
             || input.take_start != expected_take
             || input
@@ -216,7 +216,7 @@ fn input_continuous(take: &InputTake) -> Result<(), TakeAlignmentError> {
                 return Err(TakeAlignmentError::InputClockGap);
             }
         }
-        previous_input = Some(*input);
+        previous_input = Some(input);
     }
     if expected_take != take.frames {
         return Err(TakeAlignmentError::InvalidInput);
@@ -281,8 +281,7 @@ fn align_take(
     let mut timeline_start = None;
     let mut source_offset = 0;
     let mut expected_timeline = 0_u64;
-    for original in &take.timing {
-        let mut input = *original;
+    for mut input in take.timing.iter() {
         while input.frames != 0 {
             let current = window.ok_or(TakeAlignmentError::MissingCoverage)?;
             let output_offset =
@@ -389,7 +388,7 @@ mod tests {
             sample_rate: RATE,
             frames,
             preroll_frames: 0,
-            timing,
+            timing: timing.into(),
             end: InputTakeEnd::Stopped,
             open_error: None,
         }
@@ -679,7 +678,7 @@ mod tests {
             align_complete_take(SharedClock, &take, &completed(index)),
             Err(TakeAlignmentError::InputClockGap)
         );
-        take.timing[1].take_start = 33;
+        take.timing.last_mut().unwrap().take_start = 33;
         let mut index = output();
         push(&mut index, 0, 0, 64, &[span(0, 64, 0)]);
         let index = completed(index);
@@ -687,7 +686,7 @@ mod tests {
             align_complete_take(SharedClock, &take, &index),
             Err(TakeAlignmentError::InvalidInput)
         );
-        take.timing[1].take_start = 32;
+        take.timing.last_mut().unwrap().take_start = 32;
         take.sample_rate = 48_000;
         assert_eq!(
             align_complete_take(SharedClock, &take, &index),
@@ -711,6 +710,58 @@ mod tests {
         assert_eq!(
             align_complete_take(SharedClock, &take, &interrupted),
             Err(TakeAlignmentError::OutputNotStopped)
+        );
+    }
+
+    #[test]
+    fn continuous_interface_clocks_cover_a_ninety_minute_take() {
+        const RATE: u32 = 48_000;
+        const COUNT: u64 = 90 * 60 * RATE as u64 / 64;
+        let (mut control, _callback) = crate::sample_recording::channel(RATE);
+        let reader = control.start(1, &[], true).unwrap();
+        let mut output = OutputClockIndex::new(&reader);
+        let mut take = input(Vec::new(), COUNT * 64);
+        take.sample_rate = RATE;
+        take.input_config.sample_rate = RATE;
+        let mut timing = span(0, 64, 0);
+        for i in 0..COUNT {
+            let at = i * 64;
+            // Keep the original sub-frame jitter. Rounding callbacks to a
+            // nominal duration would introduce a cumulative alignment error.
+            let ns = at * 1_000_000_000 / u64::from(RATE) + i % 17;
+            let stamp = StreamInstant::new(10 + ns / 1_000_000_000, (ns % 1_000_000_000) as u32);
+            timing.timeline_start = 71 + at;
+            output
+                .test_push(
+                    64,
+                    &[timing],
+                    OutputClock {
+                        playback: stamp,
+                        offset_frames: 0,
+                        graph_latency_frames: Some(0),
+                        origin: crate::sample_recording::OutputClockOrigin::Unknown,
+                    },
+                )
+                .unwrap();
+            take.timing
+                .push(InputTiming {
+                    take_start: at,
+                    frames: 64,
+                    captured_at: stamp,
+                    offset_frames: 0,
+                })
+                .unwrap();
+            assert_eq!(output.packet(i as usize).unwrap().clock.playback, stamp);
+            assert_eq!(take.timing.last().unwrap().captured_at, stamp);
+        }
+        assert!(take.timing.allocated_bytes() < 65 * 1024 * 1024);
+        assert_eq!(
+            align_complete_take(SharedClock, &take, &completed(output)),
+            Ok(CandidatePlacement {
+                timeline_start: 71,
+                source_offset: 0,
+                frames: COUNT * 64
+            })
         );
     }
 
