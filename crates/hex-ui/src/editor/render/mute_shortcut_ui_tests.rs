@@ -570,7 +570,7 @@ fn check_solo_presses(
 }
 
 #[gpui::test]
-fn solo_works_from_every_main_panel_with_the_computer_keyboard_on(cx: &mut TestAppContext) {
+fn solo_yields_only_to_focused_tuning_with_either_keyboard_setting(cx: &mut TestAppContext) {
     let (handle, editor, track, _) = open_hosted_device_window(cx, hex_devices::eq::EQ_TYPE_ID);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(720.)));
@@ -616,6 +616,32 @@ fn solo_works_from_every_main_panel_with_the_computer_keyboard_on(cx: &mut TestA
             editor.update(&mut visual, |view, _| {
                 view.recording.computer_keyboard.enabled = keyboard;
             });
+            if place == "tuning" {
+                visual.simulate_event(gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("s").unwrap(),
+                    is_held: false,
+                });
+                editor.read_with(&visual, |view, _| {
+                    assert!(view.settings.tuning.audition_input.is_some());
+                });
+                visual.simulate_event(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("s").unwrap(),
+                });
+                flush(&editor, &mut visual);
+                editor.read_with(&visual, |view, _| {
+                    assert!(
+                        !view
+                            .state
+                            .as_ref()
+                            .unwrap()
+                            .project
+                            .track(track)
+                            .unwrap()
+                            .soloed()
+                    );
+                });
+                continue;
+            }
             check_solo_presses(
                 &editor,
                 &mut visual,

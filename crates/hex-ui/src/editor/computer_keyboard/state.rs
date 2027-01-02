@@ -1,12 +1,8 @@
 //! Transient physical-key state; never edits the canonical project or history.
 
-/// Holds the place of the semitone S would play. S always solos, and no
-/// physical key has this name. Tests press it to hold a seventeenth note.
-const NO_KEY: &str = "none";
-
 /// One key for each semitone above the base pitch.
 pub(super) const NOTE_KEYS: [&str; 17] = [
-    "a", "w", NO_KEY, "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
+    "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
 ];
 const VELOCITIES: [u8; 7] = hex_live_input::COMPUTER_KEY_VELOCITIES;
 

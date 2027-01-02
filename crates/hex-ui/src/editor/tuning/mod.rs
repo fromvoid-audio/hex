@@ -64,6 +64,8 @@ struct Drag {
 
 pub(super) struct TuningState {
     pub open: bool,
+    pub(super) window_active: bool,
+    slots_in_use: std::sync::Arc<audition::AuditionSlots>,
     pub(super) broadcast: broadcast::Broadcast,
     audition_keyboard: super::computer_keyboard::ComputerKeyboard,
     pub(super) audition_input:
@@ -126,6 +128,8 @@ impl TuningState {
         let value = ProjectTuning::default();
         Self {
             open: false,
+            window_active: false,
+            slots_in_use: Default::default(),
             broadcast: broadcast::Broadcast::default(),
             audition_keyboard: super::computer_keyboard::ComputerKeyboard::default(),
             audition_input: None,

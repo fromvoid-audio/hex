@@ -264,7 +264,7 @@ impl EditorView {
     /// solos) in capture phase from anywhere in `EditorView` or a sibling
     /// device overlay (including while adjusting device parameters) without
     /// altering keyboard focus or interrupting an active parameter gesture.
-    /// The computer MIDI keyboard and tuning audition never take S. Yields to
+    /// Focused tuning takes plain S for its reference tone. Solo also yields to
     /// active automation snapping, active text editing (including numeric text
     /// entry), and blocking modals.
     pub(in crate::editor) fn handle_solo_key_down(
@@ -701,6 +701,10 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
+            if view.tuning_audition_down(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if view.handle_solo_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
@@ -723,7 +727,6 @@ impl EditorView {
                 return;
             }
             if !view.time_selection_key_down(event, window, cx)
-                && !view.tuning_audition_down(event, window, cx)
                 && !view.clip_gain_key_down(event, cx)
                 && !view.fade_key_down(event, window, cx)
             {

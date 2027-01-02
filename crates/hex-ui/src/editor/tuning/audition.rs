@@ -1,5 +1,85 @@
 use super::*;
-use std::sync::Arc;
+use hex_engine::tuning_audition::{KEY_SLOTS, TuningAuditionInput};
+use std::sync::{
+    Arc,
+    atomic::{
+        AtomicBool, AtomicU16, AtomicU64,
+        Ordering::{Acquire, Relaxed, Release},
+    },
+};
+
+// The UI and the serialized MIDI pump each own a disjoint set of keys.
+// Claim before publishing and clear the note before making its slot available.
+// A new audition gets a fresh pool so a late callback cannot touch its keys.
+#[derive(Default)]
+pub(super) struct AuditionSlots {
+    owners: [AtomicU16; KEY_SLOTS],
+    token: AtomicU64,
+    full: AtomicBool,
+}
+
+const MIDI_BASE: u16 = KEY_SLOTS as u16 + 1;
+fn midi_owner(channel: u8, pitch: u8) -> u16 {
+    MIDI_BASE + u16::from(channel) * 128 + u16::from(pitch)
+}
+
+impl AuditionSlots {
+    fn find(&self, owner: u16) -> Option<usize> {
+        self.owners
+            .iter()
+            .position(|key| key.load(Relaxed) == owner)
+    }
+
+    fn press(
+        &self,
+        input: &TuningAuditionInput,
+        owner: u16,
+        pitch: u8,
+        velocity: u8,
+        retrigger: bool,
+    ) {
+        let slot = match self.find(owner) {
+            Some(_) if !retrigger => return,
+            Some(slot) => slot,
+            None => {
+                let Some(slot) = self
+                    .owners
+                    .iter()
+                    .position(|key| key.compare_exchange(0, owner, Acquire, Relaxed).is_ok())
+                else {
+                    self.full.store(true, Relaxed);
+                    return;
+                };
+                slot
+            }
+        };
+        let token = self.token.fetch_add(1, Relaxed).wrapping_add(1);
+        if input.set_key(slot, Some((pitch, velocity, token))).is_err() {
+            input.cancel();
+        }
+    }
+
+    fn release(&self, input: &TuningAuditionInput, owner: u16) {
+        if let Some(slot) = self.find(owner) {
+            self.clear(input, slot);
+        }
+    }
+
+    fn clear(&self, input: &TuningAuditionInput, slot: usize) {
+        if input.set_key(slot, None).is_err() {
+            input.cancel();
+        }
+        self.owners[slot].store(0, Release);
+    }
+
+    fn release_midi(&self, input: &TuningAuditionInput) {
+        for (slot, key) in self.owners.iter().enumerate() {
+            if key.load(Relaxed) >= MIDI_BASE {
+                self.clear(input, slot);
+            }
+        }
+    }
+}
 
 impl TuningState {
     pub(super) fn degree_activity(&self, degree: usize) -> (bool, bool) {
@@ -34,6 +114,7 @@ impl EditorView {
             && self.settings.tuning.audition_keyboard.accepts_key(key)
     }
     pub(in crate::editor) fn cancel_tuning_audition(&mut self) {
+        self.disconnect_tuning_controller();
         self.settings.tuning.audition_preparing = false;
         if let Some(input) = self.settings.tuning.audition_input.take() {
             input.cancel();
@@ -72,22 +153,7 @@ impl EditorView {
             if event.is_held {
                 return true;
             }
-            let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
-                return true;
-            };
-            let input = Arc::new(hex_engine::tuning_audition::TuningAuditionInput::new(
-                self.project_generation,
-            ));
-            if self.enqueue(Request::PrepareTuningAudition {
-                revision,
-                input: Arc::clone(&input),
-            }) {
-                self.settings.tuning.audition_input = Some(input);
-                self.settings.tuning.audition_preparing = true;
-            } else {
-                input.cancel();
-                self.settings.tuning.error = Some("audition preparation queue is full".into());
-            }
+            self.prepare_tuning_audition();
         }
         self.publish_tuning_audition();
         cx.stop_propagation();
@@ -101,24 +167,78 @@ impl EditorView {
         }
         released
     }
+    pub(in crate::editor) fn prepare_tuning_audition(&mut self) {
+        let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
+            return;
+        };
+        let input = Arc::new(TuningAuditionInput::new(self.project_generation));
+        if self.enqueue(Request::PrepareTuningAudition {
+            revision,
+            input: Arc::clone(&input),
+        }) {
+            self.settings.tuning.slots_in_use = Arc::default();
+            self.settings.tuning.audition_input = Some(input);
+            self.settings.tuning.audition_preparing = true;
+        } else {
+            input.cancel();
+            self.settings.tuning.error = Some("audition preparation queue is full".into());
+        }
+    }
+
     fn publish_tuning_audition(&mut self) {
-        if let Some(input) = &self.settings.tuning.audition_input {
-            for (slot, note) in self
-                .settings
-                .tuning
+        let tuning = &self.settings.tuning;
+        if let Some(input) = &tuning.audition_input {
+            for (key, note) in tuning
                 .audition_keyboard
                 .desired_notes()
                 .into_iter()
                 .enumerate()
             {
-                if let Err(error) = input.set_key(slot, note) {
-                    input.cancel();
-                    self.settings.tuning.error = Some(error.to_string());
-                    break;
+                let owner = key as u16 + 1;
+                if let Some((pitch, velocity, _)) = note {
+                    tuning
+                        .slots_in_use
+                        .press(input, owner, pitch, velocity, false);
+                } else {
+                    tuning.slots_in_use.release(input, owner);
                 }
             }
         }
     }
+
+    pub(in crate::editor) fn tuning_midi_sink(&self) -> Option<hex_midi::Sink> {
+        let tuning = &self.settings.tuning;
+        let input = tuning.audition_input.as_ref()?.clone();
+        let writer = input.clone();
+        let cancel = input.clone();
+        let slots = tuning.slots_in_use.clone();
+        Some(hex_midi::Sink {
+            notes: Arc::default(),
+            publish: Box::new(|_| {}),
+            note: Box::new(move |timed| {
+                use hex_midi::NoteEvent;
+                if writer.is_cancelled() {
+                    return;
+                }
+                match timed.event {
+                    NoteEvent::On {
+                        channel,
+                        pitch,
+                        velocity,
+                    } => slots.press(&writer, midi_owner(channel, pitch), pitch, velocity, true),
+                    NoteEvent::Off { channel, pitch, .. } => {
+                        slots.release(&writer, midi_owner(channel, pitch))
+                    }
+                    NoteEvent::AllNotesOff => slots.release_midi(&writer),
+                    NoteEvent::InputLost(_) => writer.cancel(),
+                    _ => {}
+                }
+            }),
+            cancel: Box::new(move || cancel.cancel()),
+            is_cancelled: Box::new(move || input.is_cancelled()),
+        })
+    }
+
     pub(in crate::editor) fn tick_tuning_audition(&mut self) -> bool {
         let Some(input) = self.settings.tuning.audition_input.as_ref() else {
             return false;
@@ -147,7 +267,7 @@ impl EditorView {
             }
         }
         self.settings.tuning.held_keys = held;
-        if input.take_rejection()
+        if (input.take_rejection() | self.settings.tuning.slots_in_use.full.swap(false, Relaxed))
             && self.settings.tuning.error.as_deref()
                 != Some("audition note refused · pitch or voice limit")
         {

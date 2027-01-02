@@ -4,6 +4,135 @@ use super::*;
 mod routed;
 
 #[gpui::test]
+fn tuning_connects_selected_midi_without_a_track_instrument(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let mut fixture =
+        crate::editor::worker_ui_fixture::open_with_audition_readiness(cx, vec![], true);
+    let mut visual = gpui::VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        fixture.editor.update(cx, |view, cx| {
+            view.recording.controller_input.all_ports = false;
+            view.recording.controller_input.omni = false;
+            view.set_test_audition_port();
+            view.recording.controller_input.channel = 2;
+            view.open_tuning(window, cx);
+            view.tick_controller_input(cx);
+            assert!(view.controller_target().is_none());
+            assert!(
+                view.settings.tuning.audition_input.is_some(),
+                "selected MIDI needs a reference tone"
+            );
+            assert!(view.recording.computer_keyboard.input.is_none());
+        });
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let mut pcm = [[0.0; 2]; 128];
+    let input = fixture.editor.read_with(&visual, |view, _| {
+        view.settings.tuning.audition_input.clone().unwrap()
+    });
+    loop {
+        fixture.backend.render(&mut pcm).unwrap();
+        let (preparing, error) = fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            (
+                view.settings.tuning.audition_preparing,
+                view.settings.tuning.error.clone(),
+            )
+        });
+        if !preparing {
+            assert!(!input.is_cancelled(), "{error:?}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    let command = fixture
+        .editor
+        .update(&mut visual, |view, _| {
+            let route = &view.recording.controller_input;
+            assert_eq!(route.active_ports().len(), 1);
+            assert!(view.settings.tuning.audition_input.is_some());
+            view.tuning_controller_command()
+        })
+        .expect("active tuning input should connect the selected port");
+    let hex_midi::Command::Connect {
+        channel,
+        port,
+        sink,
+        ..
+    } = command
+    else {
+        panic!("expected the selected single-channel input");
+    };
+    assert_eq!(port.id, 1);
+    assert_eq!(channel, 2);
+    let agg = hex_midi::MultiPortAggregator::new(
+        1,
+        hex_midi::ChannelFilter::Single(channel),
+        hex_midi::MachTimebase::APPLE_SILICON_24MHZ,
+        sink.notes,
+        sink.publish,
+        sink.note,
+    )
+    .unwrap();
+    let send = |bytes: &[u8]| {
+        assert!(agg.enqueue_packet(0, 1, bytes));
+        agg.drain_queued_ports();
+    };
+    send(&[0x91, 48, 100, 0x92, 62, 90, 67, 110]);
+    fixture.backend.render(&mut pcm).unwrap();
+    assert!(pcm.iter().any(|frame| frame[0] != 0.0));
+    assert_eq!(input.held_keys(), [1 << 62, 1 << 3]);
+    visual.run_until_parked();
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("s").unwrap(),
+        is_held: false,
+    });
+    fixture.backend.render(&mut pcm).unwrap();
+    send(&[0x92, 62, 0, 0x82, 67, 64]);
+    fixture.backend.render(&mut pcm).unwrap();
+    assert_eq!(input.held_keys(), [1 << 62, 0]);
+    send(&[0x92, 69, 100]);
+    fixture.backend.render(&mut pcm).unwrap();
+    visual.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("s").unwrap(),
+    });
+    fixture.backend.render(&mut pcm).unwrap();
+    assert_eq!(input.held_keys(), [0, 1 << 5]);
+    send(&[0xb2, 123, 0]);
+    fixture.backend.render(&mut pcm).unwrap();
+    assert_eq!(input.held_keys(), [0; 2]);
+    send(&[0x92, 60, 90]);
+    fixture.backend.render(&mut pcm).unwrap();
+    assert_eq!(input.held_keys(), [1 << 60, 0]);
+    fixture.editor.update(&mut visual, |view, _| view.stop());
+    assert!(input.is_cancelled());
+    send(&[0x92, 61, 110]);
+    fixture.backend.render(&mut pcm).unwrap();
+    assert_eq!(input.held_keys(), [0; 2]);
+
+    // Reconnect on the next active tick. A late cancellation belongs only to the old route.
+    let replacement = fixture
+        .editor
+        .update(&mut visual, |view, cx| {
+            view.tick_controller_input(cx);
+            view.settings.tuning.audition_input.clone()
+        })
+        .expect("Stop keeps the configured port");
+    (sink.cancel)();
+    assert!(!replacement.is_cancelled());
+    visual.update(|window, cx| {
+        fixture.editor.update(cx, |view, cx| {
+            view.close_tuning(window, cx);
+            assert!(view.controller_wants_live_notes());
+            assert!(view.recording.controller_input.tuning_input.is_none());
+        });
+    });
+    assert!(replacement.is_cancelled());
+    fixture.finish(cx);
+}
+
+#[gpui::test]
 fn audio_refresh_waits_for_held_midi_and_audible_previews_only(cx: &mut gpui::TestAppContext) {
     let fixture = crate::editor::worker_ui_fixture::open(cx, vec![]);
     let held = Arc::new(hex_midi::HeldNoteInput::default());

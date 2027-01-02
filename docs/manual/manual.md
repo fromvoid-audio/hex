@@ -1668,7 +1668,7 @@ fades between two modulation signals.
 press `command+option+t` to open the tuning editor. a tuning is a set of pitches that repeats, usually every octave.
 
 1. drag a pitch on the line to change it, or choose **just major** or **equal divisions** as a start.
-2. play the scale with the built-in sound. `z` and `x` change the octave.
+2. play the built-in sound with your selected midi keyboard or the computer keys from `a` to `;`. while the tuning editor has focus, `s` plays the note between `w` and `e`. `z` and `x` change the computer keyboard octave.
 3. click **enable tuning** to use it in the project. the tuning icon in the toolbar lights up.
 
 - **snap ratios** pulls pitches to simple ratios.

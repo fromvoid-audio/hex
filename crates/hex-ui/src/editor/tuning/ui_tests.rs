@@ -88,6 +88,19 @@ fn audition_keys_are_owned_by_tuning_focus_and_release_after_modifier_changes(
     visual.run_until_parked();
     assert!(visual.debug_bounds("tuning-editor").is_some());
     visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("s").unwrap(),
+        is_held: false,
+    });
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.settings.tuning.audition_keyboard.desired_notes()[2].map(|note| note.0),
+            Some(62)
+        );
+    });
+    visual.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("shift-s").unwrap(),
+    });
+    visual.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("a").unwrap(),
         is_held: false,
     });

@@ -545,6 +545,9 @@ impl EditorView {
         if self.has_output_fault() {
             return self.recording.controller_input.cancel_active_route() || changed;
         }
+        if self.settings.tuning.open {
+            return self.tick_tuning_controller() || changed;
+        }
         let target = self.controller_target();
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
         let same_target = target == self.recording.controller_input.target;
@@ -852,34 +855,139 @@ impl EditorView {
             Some(delivery_fault),
         );
         self.recording.controller_input.connecting = true;
-        let command = if let Some(config) = mpe_config {
-            hex_midi::Command::ConnectMpe {
-                activation: self.recording.controller_input.activation,
-                ports,
-                config,
-                sink,
-            }
-        } else if ports.len() == 1 && !self.recording.controller_input.omni {
-            hex_midi::Command::Connect {
-                activation: self.recording.controller_input.activation,
-                port: ports.into_iter().next().unwrap_or(hex_midi::Port {
-                    id: 0,
-                    name: String::new(),
-                }),
-                channel: self.recording.controller_input.channel,
-                sink,
-            }
-        } else {
-            hex_midi::Command::ConnectPorts {
-                activation: self.recording.controller_input.activation,
-                ports,
-                channel_filter: self.recording.controller_input.channel_filter(),
-                sink,
-            }
-        };
+        let command = self
+            .recording
+            .controller_input
+            .connection_command(ports, mpe_config, sink);
         if let Err(error) = handle.send(command) {
             self.recording.controller_input.connecting = false;
             self.error = Some(error.into());
         }
+    }
+}
+
+impl ControllerInput {
+    fn connection_command(
+        &self,
+        ports: Vec<hex_midi::Port>,
+        mpe_config: Option<hex_midi::MpeConfig>,
+        sink: hex_midi::Sink,
+    ) -> hex_midi::Command {
+        if let Some(config) = mpe_config {
+            hex_midi::Command::ConnectMpe {
+                activation: self.activation,
+                ports,
+                config,
+                sink,
+            }
+        } else if ports.len() == 1 && !self.omni {
+            hex_midi::Command::Connect {
+                activation: self.activation,
+                port: ports.into_iter().next().unwrap_or(hex_midi::Port {
+                    id: 0,
+                    name: String::new(),
+                }),
+                channel: self.channel,
+                sink,
+            }
+        } else {
+            hex_midi::Command::ConnectPorts {
+                activation: self.activation,
+                ports,
+                channel_filter: self.channel_filter(),
+                sink,
+            }
+        }
+    }
+}
+
+impl EditorView {
+    pub(in crate::editor) fn disconnect_tuning_controller(&mut self) {
+        let route = &mut self.recording.controller_input;
+        if let Some(input) = &route.tuning_input {
+            // A refused preparation or lost port must not start a retry on every tick.
+            if input.is_cancelled() {
+                route.reconnect_at = Some(std::time::Instant::now() + NOTE_RECONNECT_DELAY);
+            }
+            route.cancel();
+        }
+    }
+
+    fn tick_tuning_controller(&mut self) -> bool {
+        let route = &self.recording.controller_input;
+        if !self.settings.tuning.window_active || self.has_strict_blocking_modal() {
+            let active = route.tuning_input.is_some();
+            self.disconnect_tuning_controller();
+            return active;
+        }
+        if !route.has_selected_ports() {
+            return false;
+        }
+        if let Some(input) = &route.tuning_input {
+            if input.is_cancelled()
+                || route
+                    .held_notes
+                    .as_ref()
+                    .is_some_and(|notes| notes.is_cancelled())
+            {
+                self.disconnect_tuning_controller();
+                return true;
+            }
+            return false;
+        }
+        if let Some(at) = route.reconnect_at {
+            if std::time::Instant::now() < at {
+                return false;
+            }
+            self.recording.controller_input.reconnect_at = None;
+        }
+        if self.settings.tuning.audition_input.is_none() {
+            if self.audio_publication_pending() || self.state.is_none() {
+                return false;
+            }
+            self.prepare_tuning_audition();
+            if self.settings.tuning.audition_input.is_none() {
+                self.recording.controller_input.reconnect_at =
+                    Some(std::time::Instant::now() + NOTE_RECONNECT_DELAY);
+                return true;
+            }
+        }
+        let Some(handle) = self.recording.controller_input.handle.clone() else {
+            return false;
+        };
+        let Some(command) = self.tuning_controller_command() else {
+            return false;
+        };
+        if let Err(error) = handle.send(command) {
+            self.disconnect_tuning_controller();
+            self.recording.controller_input.reconnect_at =
+                Some(std::time::Instant::now() + NOTE_RECONNECT_DELAY);
+            self.error = Some(error.into());
+        }
+        true
+    }
+
+    pub(super) fn tuning_controller_command(&mut self) -> Option<hex_midi::Command> {
+        let input = self.settings.tuning.audition_input.as_ref()?.clone();
+        if input.is_cancelled() {
+            return None;
+        }
+        let sink = self.tuning_midi_sink()?;
+        let route = &mut self.recording.controller_input;
+        let ports = route.active_ports();
+        if ports.is_empty() || route.activation == u64::MAX {
+            return None;
+        }
+        let config = match route.mpe_config() {
+            Ok(config) => config,
+            Err(error) => {
+                self.error = Some(error.into());
+                return None;
+            }
+        };
+        route.tuning_input = Some(input);
+        route.held_notes = Some(sink.notes.clone());
+        route.connecting = true;
+        Some(route.connection_command(ports, config, sink))
     }
 }

@@ -15,6 +15,7 @@ impl EditorView {
         self.close_non_strict_overlays(window, cx);
         self.interaction.pointer_down = None;
         self.settings.tuning.open = true;
+        self.settings.tuning.window_active = true;
         self.settings.tuning.midi_last_query = None;
         self.settings
             .tuning
