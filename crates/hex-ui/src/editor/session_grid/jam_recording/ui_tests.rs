@@ -227,6 +227,43 @@ fn a_jam_armed_before_play_lands_where_it_was_heard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn finishing_between_ticks_records_the_last_launch_through_the_callback_cut(
+    cx: &mut TestAppContext,
+) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    jam.press("session-jam-record");
+    jam.run_until("stopped", |seen| !seen.playing);
+    jam.command(PlaybackCommand::Play);
+    jam.run_until("first beat", |seen| seen.performance_frame > 100);
+    jam.launch(jam.clips[1]);
+    jam.run_until("last display tick", |seen| {
+        seen.performance_frame >= BEAT - 128
+    });
+    // Let audio cross the launch boundary without an editor tick.
+    for _ in 0..10 {
+        jam.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    let cut = jam.editor.read_with(&jam.visual, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .transport_observation()
+            .unwrap()
+            .performance_frame
+    });
+    assert!(cut > BEAT);
+    jam.press("session-jam-record");
+    let project = jam.project();
+    let [clip] = project.track(jam.tracks[1]).unwrap().midi_clips() else {
+        panic!("expected the last launch")
+    };
+    assert_eq!(clip.start(), BeatTime::ONE);
+    let end = BeatTime::from_raw(clip.start().raw() + clip.length().raw());
+    assert_eq!(project.tempo_map().beat_to_frame(end).unwrap(), cut);
+    jam.close();
+}
+
+#[gpui::test]
 fn a_jam_over_arrangement_clips_waits_for_a_choice(cx: &mut TestAppContext) {
     let _guard = graph_layout_tests::status_fixture_guard();
     let mut jam = Jam::new(cx);

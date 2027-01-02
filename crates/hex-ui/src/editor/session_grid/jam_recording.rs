@@ -2,7 +2,7 @@
 use super::*;
 mod placement;
 use hex_audio::prepared::{
-    SessionRouteEntry, SessionRouteOwner, SessionRouteSnapshot, Status, TransportObservation,
+    SessionRouteEntry, SessionRouteOwner, SessionRouteSnapshot, TransportObservation,
 };
 use hex_engine::AppliedSessionRouteTarget;
 use hex_project::{BeatTime, Project, TrackId, grid_beat_at_frame};
@@ -18,6 +18,7 @@ use std::sync::atomic::Ordering::Acquire;
 pub(in crate::editor) struct JamRecorder {
     phase: Phase,
     generation: u64,
+    finish_pending: bool,
 }
 
 #[derive(Default)]
@@ -81,21 +82,6 @@ impl JamRecorder {
     pub(super) fn needs_confirmation(&self) -> bool {
         matches!(self.phase, Phase::Confirming(_))
     }
-}
-
-/// The playing transport, or `None` when it is stopped or was read mid-change.
-fn playing_clock(status: &Status, output_identity: u64) -> Option<SessionPerformanceClock> {
-    let transport_epoch = status.transport_epoch.load(Acquire);
-    let seen = status.transport_observation()?;
-    (seen.playing && status.transport_epoch.load(Acquire) == transport_epoch).then_some(
-        SessionPerformanceClock {
-            output_identity,
-            transport_epoch,
-            performance_frame: seen.performance_frame,
-            content_frame: seen.arrangement_frame,
-            loop_region: seen.loop_state.and_then(|state| state.active_region),
-        },
-    )
 }
 
 /// Move a clock back to where the transport stood still, so that a recording
@@ -284,7 +270,12 @@ impl EditorView {
 
     /// Start, or finish the running recording.
     pub(super) fn toggle_jam_recording(&mut self) {
-        match std::mem::take(&mut self.session_grid.jam.phase) {
+        match self.session_grid.jam.phase {
+            Phase::Waiting(_) | Phase::Recording(_) => {
+                self.session_grid.jam.finish_pending = true;
+                self.tick_jam_recording();
+            }
+            Phase::Finishing(_) | Phase::Confirming(_) | Phase::Writing(_) => {}
             Phase::Idle => {
                 if self.audio.is_none() || self.state.is_none() {
                     self.error = Some("start audio before recording a jam".into());
@@ -293,19 +284,13 @@ impl EditorView {
                 // Launches from before the recording are not part of it.
                 self.drain_jam_transitions();
                 self.recording.capture_automation.set_performance(true);
+                let phase = self.await_jam_start(Waiting::default());
                 self.session_grid.jam = JamRecorder {
-                    phase: Phase::Waiting(Waiting::default()),
+                    phase,
                     generation: self.project_generation,
+                    finish_pending: false,
                 };
                 self.status = "recording the console · starts with playback".into();
-            }
-            Phase::Waiting(_) => {
-                self.recording.capture_automation.set_performance(false);
-                self.status = "jam recording canceled".into();
-            }
-            Phase::Recording(jam) => self.finish_jam_recording(jam),
-            other @ (Phase::Finishing(_) | Phase::Confirming(_) | Phase::Writing(_)) => {
-                self.session_grid.jam.phase = other;
             }
         }
     }
@@ -537,8 +522,17 @@ impl EditorView {
     ) -> Option<(TransportObservation, Option<SessionPerformanceClock>)> {
         let control = &self.audio.as_ref()?.control;
         let status = control.status()?;
+        let transport_epoch = status.transport_epoch.load(Acquire);
         let seen = status.transport_observation()?;
-        Some((seen, playing_clock(status, control.output_identity()?)))
+        let clock = (seen.playing && status.transport_epoch.load(Acquire) == transport_epoch)
+            .then_some(SessionPerformanceClock {
+                output_identity: control.output_identity()?,
+                transport_epoch,
+                performance_frame: seen.performance_frame,
+                content_frame: seen.arrangement_frame,
+                loop_region: seen.loop_state.and_then(|state| state.active_region),
+            });
+        Some((seen, clock))
     }
 
     fn await_jam_start(&mut self, mut waiting: Waiting) -> Phase {
@@ -593,6 +587,9 @@ impl EditorView {
 
     /// Follow the transport once per tick. Returns whether the toolbar changed.
     pub(in crate::editor) fn tick_jam_recording(&mut self) -> bool {
+        // A finish click between ticks needs the same transport, launch and
+        // control observations. Hold the request across unstable clock reads.
+        let finish = std::mem::take(&mut self.session_grid.jam.finish_pending);
         if matches!(self.session_grid.jam.phase, Phase::Idle) {
             return false;
         }
@@ -604,10 +601,30 @@ impl EditorView {
         if self.session_grid.jam.needs_confirmation() {
             return false;
         }
-        match std::mem::take(&mut self.session_grid.jam.phase) {
+        let mut phase = std::mem::take(&mut self.session_grid.jam.phase);
+        if let Phase::Waiting(waiting) = phase {
+            phase = self.await_jam_start(waiting);
+            if !finish {
+                self.session_grid.jam.phase = phase;
+                return matches!(self.session_grid.jam.phase, Phase::Recording(_));
+            }
+            // Play may also have arrived between ticks. Confirm its epoch
+            // before deciding that a second click canceled an unstarted take.
+            if let Phase::Waiting(waiting) = phase {
+                phase = self.await_jam_start(waiting);
+            }
+        }
+        match phase {
             Phase::Waiting(waiting) => {
-                self.session_grid.jam.phase = self.await_jam_start(waiting);
-                matches!(self.session_grid.jam.phase, Phase::Recording(_))
+                if waiting.run.is_some() || !waiting.events.is_empty() || waiting.overflowed {
+                    self.session_grid.jam.phase = Phase::Waiting(waiting);
+                    self.session_grid.jam.finish_pending = true;
+                    self.status = "waiting for the playback clock to finish the jam".into();
+                } else {
+                    self.recording.capture_automation.set_performance(false);
+                    self.status = "jam recording canceled".into();
+                }
+                true
             }
             Phase::Finishing(jam) => {
                 self.finish_jam_recording(jam);
@@ -633,7 +650,19 @@ impl EditorView {
                 let capture = &mut jam.capture;
                 // Read the clock first: every launch before it is then delivered.
                 let read = self.read_jam_transport();
-                let (events, overflowed) = self.drain_jam_transitions();
+                if finish && read.is_none_or(|(seen, clock)| seen.playing && clock.is_none()) {
+                    // A publication is in flight. Never silently commit a stale cut.
+                    self.session_grid.jam.phase = Phase::Recording(jam);
+                    self.session_grid.jam.finish_pending = true;
+                    self.status = "waiting for the playback clock to finish the jam".into();
+                    return true;
+                }
+                let (mut events, overflowed) = self.drain_jam_transitions();
+                if finish && let Some((_, Some(clock))) = read {
+                    // A later callback may have published while we drained.
+                    events
+                        .retain(|item| item.transition.performance_frame < clock.performance_frame);
+                }
                 capture.record(&events, overflowed);
                 let running = match read {
                     Some((_, Some(clock))) => capture.observe(clock),
@@ -641,10 +670,10 @@ impl EditorView {
                     Some((seen, None)) => seen.playing,
                     None => self.audio_status().is_some(),
                 };
-                if running {
-                    if let Moves::Recording { through, .. } = &mut jam.moves {
-                        *through = now;
-                    }
+                if running && let Moves::Recording { through, .. } = &mut jam.moves {
+                    *through = now;
+                }
+                if running && !finish {
                     self.session_grid.jam.phase = Phase::Recording(jam);
                     false
                 } else {
