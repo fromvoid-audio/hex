@@ -366,6 +366,11 @@ impl EditorView {
         let switched = self.poll_next_audio_cell();
         if self.session_grid.cell_start.is_some()
             && !self.starting_cell_transport()
+            && !(self.starting_arrangement_midi()
+                && self
+                    .audio_status()
+                    .is_some_and(|s| !s.playing.load(Acquire))
+                && self.desired_playing(false))
             && !self.cell_take_prepares()
         {
             self.release_cell_start();

@@ -604,6 +604,9 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         if playing {
             if has_target && self.begin_count(AfterCount::Punch) {
+                if self.arrangement_punch().is_some() {
+                    self.try_begin_normal_record_capture();
+                }
                 return;
             }
             self.try_begin_normal_record_capture();
@@ -653,10 +656,24 @@ impl EditorView {
         }
     }
 
-    fn try_begin_normal_record_capture(&mut self) -> bool {
+    pub(in crate::editor) fn starting_arrangement_midi(&self) -> bool {
+        self.mode == EditorMode::Arrangement
+            && self.recording.mode.normal_record_enabled()
+            && self.state.as_ref().is_some_and(|s| {
+                self.capture_attempt(&s.project, s.revision, 0)
+                    .is_some_and(|attempt| {
+                        matches!(attempt.arm, CaptureArm::Single(_, TrackRecordKind::Midi))
+                            && !attempt.step_enabled
+                            && attempt.worker_owned
+                    })
+            })
+    }
+
+    pub(super) fn try_begin_normal_record_capture(&mut self) -> bool {
         // A console cell keeps the inputs until its own take is done.
         if !self.recording.mode.normal_record_enabled()
-            || self.count_remaining().is_some()
+            || (self.count_remaining().is_some()
+                && !(self.arrangement_punch().is_some() && self.starting_arrangement_midi()))
             || self.session_grid.cell_recording.is_some()
             || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
@@ -769,6 +786,11 @@ impl EditorView {
             self.toggle_midi_recording_for_track(midi);
             if self.midi_editor.recorder.preparing() {
                 self.midi_editor.recorder.paired_audio = audio;
+                // An already monitored input can be armed in this same
+                // gesture, before another key or audio quantum arrives.
+                if midi.is_some() && audio.is_none() {
+                    self.tick_midi_recording();
+                }
             }
         } else {
             self.toggle_audio_recording();

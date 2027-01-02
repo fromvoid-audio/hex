@@ -75,6 +75,14 @@ impl EditorView {
         self.recording.mode.count_in.map(|c| c.remaining)
     }
 
+    pub(in crate::editor) fn arrangement_punch(&self) -> Option<u64> {
+        let count = self.recording.mode.count_in?;
+        match (count.target, count.clock) {
+            (AfterCount::Punch, Clock::Rolling(start)) => start.checked_add(count.frames),
+            _ => None,
+        }
+    }
+
     pub(in crate::editor) fn counting_on_transport(&self) -> bool {
         self.recording
             .mode
