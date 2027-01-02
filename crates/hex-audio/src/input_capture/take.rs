@@ -65,7 +65,7 @@ pub fn write_input_take(capture: InputCapture, path: &Path) -> io::Result<InputT
 }
 
 pub(super) enum PreviewSender<T = cpal::StreamInstant> {
-    Arrangement(rtrb::Producer<Block<T>>),
+    Arrangement(rtrb::Producer<Block<T>>, Option<(u64, Option<u64>)>),
     Console {
         first_performance: Option<u64>,
         take: std::sync::Arc<crate::sample_recording::console::Take>,
@@ -87,15 +87,46 @@ pub(super) fn write_input_take_with_preview(
         .as_ref()
         .map(|block| (block.sequence, block.offset_frames));
     let file = open_take(path)?;
-    let result = run_from(
-        &mut capture,
-        file,
-        rate,
-        MAX_TIMING,
-        MAX_FRAMES,
-        first.unwrap_or((0, 0)),
-        preview,
-    )?;
+    let first = first.unwrap_or((0, 0));
+    // Standalone captures do not have a project track to recover.
+    let journal = match &preview {
+        Some(PreviewSender::Console { take, .. }) => Some(TakeFile::new(
+            file.try_clone()?,
+            path,
+            rate,
+            None,
+            Some(take),
+            0,
+        )?),
+        Some(PreviewSender::Arrangement(_, Some((track, anchor)))) => {
+            let mut wav = TakeFile::new(file.try_clone()?, path, rate, None, None, 0)?;
+            wav.interface(*track, *anchor);
+            Some(wav)
+        }
+        _ => None,
+    };
+    let result = if let Some(wav) = journal {
+        drop(file);
+        run_from(
+            &mut capture,
+            wav,
+            rate,
+            MAX_TIMING,
+            MAX_FRAMES,
+            first,
+            preview,
+        )
+    } else {
+        run_from(
+            &mut capture,
+            file,
+            rate,
+            MAX_TIMING,
+            MAX_FRAMES,
+            first,
+            preview,
+        )
+    }?;
     Ok(InputTake {
         path: path.to_owned(),
         input_device: device,
@@ -180,6 +211,19 @@ impl Source for InputCapture {
     }
     fn stop(&self) {
         self.stop_on_control();
+    }
+}
+
+use crate::sample_recording::recovery::TakeFile;
+
+impl Output for TakeFile {
+    fn truncate(&mut self, bytes: u64) -> io::Result<()> {
+        let checkpoint = self.finish_data((bytes - HEADER) / FRAME_BYTES);
+        self.wav.set_len(bytes)?;
+        checkpoint
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        self.wav.sync_all()
     }
 }
 
@@ -360,7 +404,7 @@ fn run_from<S: Source, W: Output>(
             Some(PreviewSender::Console { wave, .. }) => {
                 wave.append(&block.pcm[..count]);
             }
-            Some(PreviewSender::Arrangement(queue)) => {
+            Some(PreviewSender::Arrangement(queue, _)) => {
                 let _ = queue.push(block);
             }
             None => {}
@@ -637,7 +681,7 @@ mod tests {
             8,
             MAX_FRAMES,
             (0, 0),
-            Some(PreviewSender::Arrangement(sender)),
+            Some(PreviewSender::Arrangement(sender, None)),
         )
         .unwrap();
         let displayed = preview.pop().unwrap();

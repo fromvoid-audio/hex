@@ -23,6 +23,7 @@ pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 pub use live_writer::ConsoleWriterStatus;
 pub use takes::console_file_bytes;
+pub use takes::recovery;
 
 pub(crate) mod console;
 pub(crate) mod live_writer;
@@ -173,6 +174,8 @@ pub struct Reader {
     rate: u32,
     binding: Option<BoundSource>,
     drain_count: u64,
+    pub(crate) interface_count: Option<u64>,
+    pub(crate) interface_destination: Option<u64>,
 }
 
 pub(crate) struct Callback {
@@ -182,7 +185,14 @@ pub(crate) struct Callback {
     active: Option<Capture>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Interface {
+    pair: Option<u64>,
+    punch: Option<u64>,
+}
+
 struct Capture {
+    interface: Interface,
     captured: u64,
     // Only the callback advances the paired print. Interface clocks still
     // own the untrimmed packet and their original grid window.
@@ -241,19 +251,28 @@ impl Control {
         outputs: &[OutputCaptureId],
         main: bool,
     ) -> Result<Reader, Invalid> {
-        self.start_inner(generation, outputs, main, None, false)
+        self.start_inner(generation, outputs, main, None, None)
     }
 
     pub(crate) fn start_bound(
         &mut self,
         source: crate::prepared::AppliedAudioSource,
     ) -> Result<Reader, Invalid> {
+        self.start_interface(source, None, None)
+    }
+
+    pub(crate) fn start_interface(
+        &mut self,
+        source: crate::prepared::AppliedAudioSource,
+        pair: Option<u64>,
+        punch: Option<u64>,
+    ) -> Result<Reader, Invalid> {
         self.start_inner(
             source.context.project_generation,
             &[],
             false,
             Some(source),
-            true,
+            Some(Interface { pair, punch }),
         )
     }
 
@@ -282,7 +301,7 @@ impl Control {
             &outputs,
             false,
             Some(source),
-            false,
+            None,
         )?;
         reader.sources = Box::new([Source::Track(track.value())]);
         reader.input_gains = gains.into_boxed_slice();
@@ -300,7 +319,7 @@ impl Control {
                 &[],
                 true,
                 Some(source),
-                false,
+                None,
             )
         }
     }
@@ -311,8 +330,9 @@ impl Control {
         outputs: &[OutputCaptureId],
         main: bool,
         expected_source: Option<crate::prepared::AppliedAudioSource>,
-        timing_only: bool,
+        interface: Option<Interface>,
     ) -> Result<Reader, Invalid> {
+        let timing_only = interface.is_some();
         self.reclaim();
         if self.active.is_some() || self.incoming.is_abandoned() {
             return Err(Invalid("sample recording output is busy or unavailable"));
@@ -390,6 +410,7 @@ impl Control {
         });
         self.incoming
             .push(Capture {
+                interface: interface.unwrap_or_default(),
                 captured: 0,
                 print_skip: 0,
                 print_delay: 0,
@@ -424,6 +445,8 @@ impl Control {
             rate: self.rate,
             binding: binding.map(BoundSource),
             drain_count: 0,
+            interface_count: interface.and_then(|i| i.punch),
+            interface_destination: None,
         })
     }
 
@@ -465,6 +488,11 @@ impl Control {
 }
 
 impl Reader {
+    /// Keep the physical track identity with the clock until its writer opens.
+    pub fn set_interface_destination(&mut self, track: u64) {
+        self.interface_destination = Some(track);
+    }
+
     /// Align a single live instrument tap with the notes recorded from its
     /// keyboard. The note clock subtracts the output latency. The samples reach
     /// the tap later, after the generator, effects and first compensated edge.
@@ -513,6 +541,10 @@ impl Reader {
 
     pub fn sample_rate(&self) -> u32 {
         self.rate
+    }
+
+    pub(crate) fn clock_admitted(&self) -> bool {
+        matches!(self.state.load(Acquire), RUNNING | CAPTURING)
     }
 
     /// Start admitting callback chunks after the worker has prepared its sink.
@@ -723,6 +755,35 @@ impl Callback {
         })
     }
 
+    // Only the matching MIDI Arm can release this clock. Whichever command
+    // arrives first remains pending across the callback separating the two.
+    pub(crate) fn release_interface(&mut self, id: u64) -> bool {
+        if self.active.is_none() {
+            self.active = self.incoming.pop().ok();
+        }
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        if active.interface.pair != Some(id) || active.state.load(Acquire) != RUNNING {
+            return false;
+        }
+        active.interface.pair = None;
+        true
+    }
+
+    pub(crate) fn trim_interface_count(&mut self, performance: u64) {
+        if let Some(active) = self.active.as_mut()
+            && let Some(punch) = active.interface.punch
+            && let Some(packet) = &active.stage.packet
+        {
+            active.stage.skip =
+                punch.saturating_sub(performance).min(packet.frames as u64) as usize;
+            if active.stage.skip < packet.frames {
+                active.interface.punch = None;
+            }
+        }
+    }
+
     pub(crate) fn begin(&mut self, frames: usize) {
         if self.active.is_none() {
             self.active = self.incoming.pop().ok();
@@ -731,7 +792,7 @@ impl Callback {
             return;
         };
         let state = active.state.load(Acquire);
-        if state == PENDING {
+        if state == PENDING || (state == RUNNING && active.interface.pair.is_some()) {
             return;
         }
         if state == STOP {

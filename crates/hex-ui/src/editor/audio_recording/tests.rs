@@ -2340,3 +2340,391 @@ fn exercise_recorded_slots(cx: &mut TestAppContext, alternate: bool) {
     });
     set.finish(cx);
 }
+
+#[gpui::test]
+fn incomplete_audio_reopens_and_click_saves_only_a_verified_copy(cx: &mut TestAppContext) {
+    let root = crate::test_temp::TestTempDir::new("hex-audio-recovery");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
+    let document = root.join("set.hex");
+    let source = hex_session::service::sample_take_root(Some(&document)).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    let wav = source.join("audio-take-1.wav");
+    hex_audio::sample_recording::recovery::interrupt_fixture(&wav, 13).unwrap();
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            },
+        )],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::SaveNew(document.clone())))
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        cx.run_until_parked();
+        if editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.state.as_ref().unwrap().document_path.as_ref() == Some(&document)
+                && view.interrupted_take_status().is_some()
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |view, _| {
+        let (label, detail) = view.interrupted_take_status().unwrap();
+        assert!(label.contains("incomplete · track 13"));
+        assert!(detail.contains("64 frames"));
+        view.state.as_ref().unwrap().revision
+    });
+    for destination in [None, Some(root.join("copy.wav"))] {
+        let action = visual.debug_bounds("incomplete-audio-take").unwrap();
+        visual.simulate_click(action.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.did_prompt_for_new_path());
+        visual.simulate_new_path_selection(|_| destination.clone());
+        visual.run_until_parked();
+        assert!(wav.is_file());
+        assert_eq!(
+            wav.with_extension("hextake").is_file(),
+            destination.is_none()
+        );
+    }
+    assert_eq!(
+        std::fs::metadata(root.join("copy.wav")).unwrap().len(),
+        44 + 512
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, before);
+        assert!(view.interrupted_take_status().is_none());
+    });
+}
+
+#[gpui::test]
+fn play_on_record_waits_for_the_armed_interface_before_advancing(cx: &mut TestAppContext) {
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            },
+        )],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        view.mode = EditorMode::Arrangement;
+        view.settings.playback.preferences.start_playback_on_record = true;
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.toggle_track_arm(track, view.project_generation, false);
+        assert!(
+            view.recording
+                .audio
+                .is_audio_armed(view.project_generation, track)
+        );
+        view.toggle_normal_record();
+        assert!(view.error.is_none(), "{:?}", view.error);
+    });
+    for _ in 0..4 {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], 0)
+            .unwrap();
+    }
+    editor.update(cx, |view, _| {
+        let status = view.audio_status().unwrap();
+        assert!(status.playing.load(Acquire));
+        assert_eq!(status.performance_frame.load(Acquire), 0);
+        view.toggle_normal_record();
+        view.tick_cell_recording();
+    });
+    fixture
+        .backend
+        .render_recording_fixture(&mut [[0.0; 2]; 64], 0)
+        .unwrap();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.audio_status().unwrap().performance_frame.load(Acquire),
+            64
+        );
+        assert!(!view.recording.audio.blocks_edits());
+    });
+}
+
+#[gpui::test]
+fn arming_claims_pcm_once_and_refuses_a_late_rolling_interface(cx: &mut TestAppContext) {
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            },
+        )],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    let (input, _monitor, observer) = hex_audio::worker_fixture::monitored_input().unwrap();
+    let owner = hex_audio::input_capture::ArmedInput::from_test_input(input, None).unwrap();
+    let track = editor.update(cx, |view, _| {
+        view.mode = EditorMode::Arrangement;
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.recording.audio.fixture_arm = Some(owner);
+        view.toggle_track_arm(track, view.project_generation, false);
+        view.tick_audio_recording();
+        track
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        if editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            view.interface_ready().unwrap()
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(observer.started());
+    editor.update(cx, |view, _| {
+        view.toggle_track_arm(track, view.project_generation, false);
+        assert!(!view.interface_ready().unwrap());
+        view.toggle_play();
+    });
+    fixture
+        .backend
+        .render_recording_fixture(&mut [[0.0; 2]; 64], 0)
+        .unwrap();
+    editor.update(cx, |view, _| {
+        assert!(view.audio_status().unwrap().playing.load(Acquire));
+        view.toggle_track_arm(track, view.project_generation, false);
+        view.toggle_normal_record();
+        assert!(!view.recording.mode.normal_record_enabled());
+        assert!(!view.recording.audio.blocks_edits());
+        assert!(
+            view.error.as_ref().is_some_and(|e| e.contains("not ready")),
+            "{:?}",
+            view.error
+        );
+    });
+    fixture
+        .backend
+        .render_recording_fixture(&mut [[0.0; 2]; 64], 64)
+        .unwrap();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.audio_status().unwrap().performance_frame.load(Acquire),
+            128
+        )
+    });
+}
+
+#[gpui::test]
+fn paired_interface_and_keys_commit_the_first_frame(cx: &mut TestAppContext) {
+    paired_input_punch(cx, false, false);
+}
+
+#[gpui::test]
+fn paired_interface_and_keys_commit_with_software_monitoring(cx: &mut TestAppContext) {
+    paired_input_punch(cx, true, false);
+}
+
+#[gpui::test]
+fn paired_interface_and_keys_commit_after_count_in(cx: &mut TestAppContext) {
+    paired_input_punch(cx, false, true);
+}
+
+fn paired_input_punch(cx: &mut TestAppContext, monitored: bool, count: bool) {
+    use hex_project::{Command, TrackCommand};
+    let root = crate::test_temp::TestTempDir::new("hex-armed-pair");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![
+            Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::test_instrument_state().unwrap(),
+            }),
+            Command::from(TrackCommand::AddTrack {
+                name: "input".into(),
+            }),
+        ],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    let (input, monitor, observer) = hex_audio::worker_fixture::monitored_input().unwrap();
+    assert!(observer.set_capture_frame(0));
+    let owner =
+        hex_audio::input_capture::ArmedInput::from_test_input(input, monitored.then_some(monitor))
+            .unwrap();
+    let audio_track = editor.update(cx, |v, _| {
+        v.mode = EditorMode::Arrangement;
+        v.set_input_quantization(hex_project::InputQuantization::Off);
+        v.settings.playback.preferences.start_playback_on_record = true;
+        assert!(v.enqueue(Request::SaveNew(root.join("set.hex"))));
+        let tracks = v.state.as_ref().unwrap().project.tracks();
+        let (keys, audio) = (tracks[0].id(), tracks[1].id());
+        v.recording.audio.fixture_arm = Some(owner);
+        v.recording.audio.software_monitor = monitored;
+        v.toggle_track_arm(keys, v.project_generation, false);
+        v.toggle_track_arm(audio, v.project_generation, true);
+        v.recording.computer_keyboard.enabled = true;
+        v.tick_computer_keyboard();
+        audio
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], 0)
+            .unwrap();
+        if editor.update(cx, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            v.recording.computer_keyboard.input.is_some()
+                && v.interface_ready().unwrap()
+                && v.state.as_ref().unwrap().document_path.is_some()
+                && !v.edit_pending()
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    editor.update(cx, |v, _| {
+        if count {
+            v.toggle_pre_roll();
+        }
+        v.toggle_normal_record();
+    });
+    let mut down = false;
+    let mut up = false;
+    for _ in 0..4200 {
+        let (at, playing) = editor.read_with(cx, |v, _| {
+            let s = v.audio_status().unwrap();
+            (s.performance_frame.load(Acquire), s.playing.load(Acquire))
+        });
+        if playing && !down {
+            assert_eq!(at, 0);
+            cx.update_window(fixture.handle, |_, window, cx| {
+                editor.update(cx, |v, cx| {
+                    v.focus.focus(window);
+                    let e = gpui::KeyDownEvent {
+                        keystroke: gpui::Keystroke::parse("a").unwrap(),
+                        is_held: false,
+                    };
+                    v.computer_keyboard_down(&e, window, cx);
+                });
+            })
+            .unwrap();
+            down = true;
+        }
+        if at == 384 && !up {
+            assert!(editor.update(cx, |v, _| v.computer_keyboard_up("a")));
+            up = true;
+        }
+        // The interface supplies exactly 1,024 samples. Once monitoring is
+        // installed, let its worker observe the permit before advancing this
+        // unpaced device again. The producer cannot send another packet.
+        if monitored {
+            while editor.update(cx, |v, _| {
+                v.tick_audio_recording();
+                assert!(v.error.is_none(), "{:?}", v.error);
+                matches!(
+                    v.recording.audio.stage,
+                    Stage::Capturing {
+                        monitoring: Monitoring::Active,
+                        started: false,
+                        ..
+                    }
+                )
+            }) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], at as u32)
+            .unwrap();
+        if editor.update(cx, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "at {at} {:?} {}", v.error, v.status);
+            while at >= 960
+                && matches!(
+                    v.recording.audio.stage,
+                    Stage::Capturing { started: true, .. }
+                )
+                && v.recording
+                    .audio
+                    .live_waveform(v.project_generation, audio_track)
+                    .is_none_or(|w| w.frames() < 1024)
+            {
+                v.tick_audio_recording();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            v.recording
+                .audio
+                .live_waveform(v.project_generation, audio_track)
+                .is_some_and(|w| w.frames() == 1024 && w.timeline_start() == Some(0))
+        }) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(down && up);
+    editor.update(cx, |v, _| {
+        let wave = v
+            .recording
+            .audio
+            .live_waveform(v.project_generation, audio_track)
+            .unwrap();
+        assert_eq!((wave.timeline_start(), wave.frames()), (Some(0), 1024));
+        assert_eq!(wave.extrema(0..wave.frames()), Some([0.25, 0.25]));
+        v.toggle_normal_record();
+    });
+    let after = editor.read_with(cx, |v, _| {
+        v.audio_status().unwrap().performance_frame.load(Acquire) as u32
+    });
+    for i in 0..2400 {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], after + i * 64)
+            .unwrap();
+        if editor.update(cx, |v, cx| {
+            v.tick(cx);
+            assert!(v.error.is_none(), "{:?} {}", v.error, v.status);
+            !v.recording.audio.blocks_edits()
+                && !v.midi_editor.recorder.blocks_edits()
+                && !v.edit_pending()
+        }) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    editor.read_with(cx, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let audio = project.tracks()[1].clips();
+        let midi = project.tracks()[0].midi_clips();
+        assert_eq!((audio.len(), midi.len()), (1, 1), "{}", v.status);
+        assert_eq!(audio[0].start(), 0);
+        let notes = midi[0].source().notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(midi[0].start().raw() + notes[0].start().raw(), 0);
+    });
+}

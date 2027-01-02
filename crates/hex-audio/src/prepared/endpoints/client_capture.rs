@@ -303,6 +303,26 @@ impl Client {
         self.start_bound_recording(source, |control| control.start_bound(source))
     }
 
+    /// Start a clock for a primed interface. A paired command remains
+    /// pending until the callback has admitted both owners.
+    pub fn start_interface_recording(
+        &mut self,
+        source: AppliedAudioSource,
+        punch: Option<u64>,
+        pair: Option<u64>,
+    ) -> Result<crate::sample_recording::Reader, Invalid> {
+        let status = self.status().ok_or(Invalid("audio output is closed"))?;
+        let now = status.performance_frame.load(Acquire);
+        if punch.is_some_and(|at| at < now) {
+            return Err(Invalid("audio input missed the scheduled punch"));
+        }
+        let mut reader = self.start_bound_recording(source, |control| {
+            control.start_interface(source, pair, punch)
+        })?;
+        reader.interface_count = punch.map(|at| at.saturating_sub(now));
+        Ok(reader)
+    }
+
     /// Capture the input mix for a single Arrangement take from the exact
     /// applied graph. Console launches and Arrangement clips share these taps.
     pub fn start_bound_input_recording(
@@ -448,6 +468,18 @@ impl Client {
             .midi_recording
             .begin(target)
     }
+    pub fn midi_begin_with_interface(
+        &mut self,
+        target: crate::midi_recording::Target,
+        punch: Option<u64>,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .midi_recording
+            .begin_recording(target, punch, true)
+    }
+
     /// Prepare a rolling Arrangement take before its first performance frame.
     pub fn midi_begin_after_count(
         &mut self,
