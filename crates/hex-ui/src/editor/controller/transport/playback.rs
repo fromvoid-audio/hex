@@ -12,6 +12,10 @@ impl EditorView {
         revision: u64,
     ) {
         use hex_engine::SessionPlaybackCommand as Cmd;
+        let recording_destination = match command {
+            Cmd::CancelPending { track } => self.cancel_queued_recording(track),
+            _ => false,
+        };
         self.settings.playback.pending = None;
         // A stopped count still belongs to the editor. A rolling count can
         // already be reserved on the output without a clip to address.
@@ -29,7 +33,8 @@ impl EditorView {
         };
         // Stop and Cancel also address the take before its project edit is
         // published. Keep the route command for other clips in the same grid.
-        let take_action = audio.control.request_console_action(command) || withdrawn;
+        let take_action =
+            audio.control.request_console_action(command) || withdrawn || recording_destination;
         if self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.persistence.opening_project

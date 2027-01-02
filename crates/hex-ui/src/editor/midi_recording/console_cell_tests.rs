@@ -587,6 +587,14 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
                 Instant::now() < deadline,
                 "{what} never happened: {state:?}"
             );
+            // The file worker opens the sink independently. Let it run
+            // before advancing this unpaced clock through the five-second
+            // abandoned-start timeout. Keep the hang guard and require the
+            // actual device punch at zero, even with a delayed editor poll.
+            if editor.read_with(visual, |v, _| v.recording.audio.waiting_for_routed_writer()) {
+                std::thread::yield_now();
+                continue;
+            }
             for _ in 0..24 {
                 fixture
                     .backend
