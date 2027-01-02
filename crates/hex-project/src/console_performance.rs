@@ -54,6 +54,11 @@ pub fn grid_beat_at_frame(tempo: &TempoMap, frame: u64) -> Result<BeatTime, Inva
 }
 
 impl Project {
+    /// Capacity before any cuts or splits made by an Arrangement edit.
+    pub fn remaining_clip_slots(&self) -> usize {
+        crate::MAX_CLIPS.saturating_sub(crate::midi::clip_count(self))
+    }
+
     /// Replace each take's range with the clip that played there. Takes on one
     /// track must not overlap. Automation and the Console stay unchanged.
     pub(crate) fn place_console_performance(

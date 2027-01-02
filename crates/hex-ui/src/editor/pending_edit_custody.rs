@@ -358,6 +358,7 @@ impl EditorView {
             .registry
             .retire_all_on_disconnect()
             .is_empty();
+        visible_change |= self.session_grid.jam.keep_placement();
         for &category in PendingEditCategory::ALL {
             visible_change |= self.retire_category_on_disconnect(category);
         }

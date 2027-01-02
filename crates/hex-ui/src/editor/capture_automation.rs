@@ -99,9 +99,9 @@ impl CaptureAutomationState {
         &self.buffer
     }
 
-    /// Moves up to `time` were written once the queued edit is accepted.
-    pub(super) fn consume_after_edit(&mut self, time: u64) {
-        self.pending_cutoff = Some(time);
+    /// The jam's own receipt has confirmed that its moves were written.
+    pub(super) fn consume_jam_moves(&mut self, time: u64) {
+        self.buffer.mark_consumed_through(time);
     }
 
     pub(super) fn cancel_pending(&mut self) {
