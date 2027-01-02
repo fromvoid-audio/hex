@@ -515,8 +515,16 @@ impl Reader {
         self.rate
     }
 
-    /// Start admitting callback chunks after the worker has prepared its sink.
+    /// Writer-side admission only. A Console reader also needs prepared PCM
+    /// for every lane. Standalone input clocks have no loop storage.
     pub fn ready(&self) -> bool {
+        if self.state.load(Acquire) != PENDING {
+            return false;
+        }
+        if self.reserve_console_audio().is_err() {
+            self.abort_scene();
+            return false;
+        }
         self.state
             .compare_exchange(PENDING, RUNNING, Release, Acquire)
             .is_ok()
