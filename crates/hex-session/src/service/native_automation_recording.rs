@@ -23,7 +23,7 @@ use super::automation_draft::{
 #[cfg(test)]
 use super::automation_draft::{GroupDraftEvent, Vst3GroupCaptureTarget};
 use super::automation_take::{
-    CompletedAutomationTake, prepare_device_take_adoption_on_control,
+    CompletedAutomationTake, TakeEdit, prepare_device_take_adoption_on_control,
     prepare_group_take_adoption_on_control,
 };
 use hex_engine::{AudioSourceContext, NativeParameterApplication};
@@ -55,8 +55,26 @@ const MAX_DEFERRED_AUTOMATION_TAKES: usize = 64;
 
 struct DeferredCommit {
     scope: DeviceAutomationTakeScope,
-    command: Box<hex_project::Command>,
+    edit: TakeEdit,
     path: PathBuf,
+}
+
+impl DeferredCommit {
+    fn commit(self, session: &Session) -> Result<Step, String> {
+        let command = self
+            .edit
+            .into_command(session.project())
+            .map_err(|error| retained_error(&self.path, &error))?;
+        Ok(Step::Commit(Box::new(command), self.path))
+    }
+}
+
+struct SealedGesture {
+    scope: DeviceAutomationTakeScope,
+    source: DeviceAutomationSource,
+    bound_context: AudioSourceContext,
+    curve: LatchCurve,
+    defer: bool,
 }
 
 #[derive(Default)]
@@ -572,29 +590,20 @@ impl Lane {
                 let bound_context = active.binding.context;
                 let curve = std::mem::take(&mut active.curve);
                 self.active = self.held.pop();
-                let step = self.resolve(
+                return self.resolve(
                     session,
                     document_base,
                     current,
-                    (scope, source, bound_context),
+                    SealedGesture {
+                        scope,
+                        source,
+                        bound_context,
+                        curve,
+                        defer: matches!(action, DeviceAutomationTakeAction::PollDeferred)
+                            || self.active.is_some(),
+                    },
                     outcome,
-                    &curve,
-                )?;
-                if (matches!(action, DeviceAutomationTakeAction::PollDeferred)
-                    || self.active.is_some())
-                    && let Step::Commit(command, path) = step
-                {
-                    if self.deferred.len() < MAX_DEFERRED_AUTOMATION_TAKES {
-                        self.deferred.push_back(DeferredCommit {
-                            scope,
-                            command,
-                            path,
-                        });
-                        return Ok(Step::Progress(Progress::Deferred));
-                    }
-                    return Ok(Step::Progress(Progress::Retained(path)));
-                }
-                return Ok(step);
+                );
             }
         };
         Ok(Step::Progress(progress))
@@ -626,7 +635,7 @@ impl Lane {
                     target.device(),
                     target.target(),
                 )
-                .is_ok(),
+                .is_ok_and(|current| current.device_type() == target.device_type()),
                 DeviceCaptureTarget::Vst3(target) => {
                     hex_storage::automation_draft::DraftTarget::Device {
                         device: target.device,
@@ -648,7 +657,7 @@ impl Lane {
                 deferred.path,
             )));
         }
-        Ok(Step::Commit(deferred.command, deferred.path))
+        deferred.commit(session)
     }
 
     /// Called only for a submitted saved Loop switch with the same bounds.
@@ -717,13 +726,14 @@ impl Lane {
         session: &Session,
         document_base: Option<&Path>,
         current: AudioSourceContext,
-        (scope, source, bound_context): (
-            DeviceAutomationTakeScope,
-            DeviceAutomationSource,
-            AudioSourceContext,
-        ),
+        SealedGesture {
+            scope,
+            source,
+            bound_context,
+            curve,
+            defer,
+        }: SealedGesture,
         outcome: DraftWorkerOutcome,
-        curve: &LatchCurve,
     ) -> Result<Step, String> {
         if let Some(reason) = outcome.failure.as_deref() {
             let path = outcome.path.clone();
@@ -748,7 +758,7 @@ impl Lane {
                 outcome.path,
             )));
         }
-        if let DeviceCaptureTarget::Vst3Group(target) = scope.target {
+        let edit = if let DeviceCaptureTarget::Vst3Group(target) = scope.target {
             let command = (|| {
                 let mut take = CompletedGroupedDraft::open(
                     &outcome.path,
@@ -769,25 +779,40 @@ impl Lane {
                 )
             })()
             .map_err(|error| retained_error(&outcome.path, &error))?;
-            return Ok(Step::Commit(Box::new(command), outcome.path));
+            TakeEdit::Splice(Box::new(command))
+        } else {
+            let mut take = CompletedAutomationTake::open_on_control(
+                &outcome.path,
+                DraftReadLimits {
+                    max_source_bytes: hex_storage::MAX_PROJECT_DOCUMENT_BYTES as u64,
+                },
+            )
+            .map_err(|error| retained_error(&outcome.path, &error.to_string()))?;
+            super::automation_take::prepare_latched_take(
+                session,
+                document_base,
+                &mut take,
+                scope.stamp,
+                &curve,
+                bound_context != scope.context(),
+            )
+            .map_err(|error| retained_error(&outcome.path, &error))?
+        };
+        let pending = DeferredCommit {
+            scope,
+            edit,
+            path: outcome.path,
+        };
+        if !defer {
+            return pending.commit(session);
         }
-        let mut take = CompletedAutomationTake::open_on_control(
-            &outcome.path,
-            DraftReadLimits {
-                max_source_bytes: hex_storage::MAX_PROJECT_DOCUMENT_BYTES as u64,
-            },
-        )
-        .map_err(|error| retained_error(&outcome.path, &error.to_string()))?;
-        let command = super::automation_take::prepare_latched_take(
-            session,
-            document_base,
-            &mut take,
-            scope.stamp,
-            curve,
-            bound_context != scope.context(),
-        )
-        .map_err(|error| retained_error(&outcome.path, &error))?;
-        Ok(Step::Commit(Box::new(command), outcome.path))
+        if self.deferred.len() >= MAX_DEFERRED_AUTOMATION_TAKES {
+            return Ok(Step::Progress(DeviceAutomationTakeProgress::Retained(
+                pending.path,
+            )));
+        }
+        self.deferred.push_back(pending);
+        Ok(Step::Progress(DeviceAutomationTakeProgress::Deferred))
     }
 }
 
