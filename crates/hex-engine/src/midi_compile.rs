@@ -163,7 +163,13 @@ fn count_project_occurrences(project: &Project, flat: bool) -> Result<usize, Inv
         .filter(|clip| clip.active())
     {
         let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
-        for note in clip.notes().iter().filter(|note| note.active()) {
+        for note in clip
+            .source()
+            .playback_notes()
+            .map_err(|e| crate::Invalid(e.0))?
+            .iter()
+            .filter(|note| note.active())
+        {
             let count = if flat {
                 let count = source
                     .note_occurrences(note.start(), note.duration())
@@ -201,7 +207,9 @@ pub(crate) fn validate_arrangement_occurrences(project: &Project) -> Result<(), 
             .ok_or(Invalid("midi source root is missing"))?;
         for clip in source.midi_clips().iter().filter(|clip| clip.active()) {
             for note in clip
-                .notes()
+                .source()
+                .playback_notes()
+                .map_err(|e| crate::Invalid(e.0))?
                 .iter()
                 .filter(|note| note.active() && track.kind().routed_pitch(note.pitch()).is_some())
             {
@@ -272,7 +280,13 @@ fn for_each_clip_occurrence(
     ) -> Result<(), Invalid>,
 ) -> Result<(), Invalid> {
     let source = clip.source_playback().map_err(|error| Invalid(error.0))?;
-    for note in clip.notes().iter().filter(|n| n.active()) {
+    for note in clip
+        .source()
+        .playback_notes()
+        .map_err(|e| crate::Invalid(e.0))?
+        .iter()
+        .filter(|n| n.active())
+    {
         let plan = source
             .note_occurrences(note.start(), note.duration())
             .map_err(|error| Invalid(error.0))?;
@@ -501,7 +515,13 @@ fn compile_instrument_track_with_empty_bank(
     let mut keys = crate::midi_note_bank::PreparedMidiNoteBank::empty_keys();
     let mut span_count = 0usize;
     for clip in track.midi_clips().iter().filter(|c| c.active()) {
-        for note in clip.notes().iter().filter(|n| n.active()) {
+        for note in clip
+            .source()
+            .playback_notes()
+            .map_err(|e| crate::Invalid(e.0))?
+            .iter()
+            .filter(|n| n.active())
+        {
             let count = stored_count(project.tempo_map(), clip, note)?;
             if count != 0 && instrument.is_some() {
                 crate::midi_note_bank::PreparedMidiNoteBank::add_key(

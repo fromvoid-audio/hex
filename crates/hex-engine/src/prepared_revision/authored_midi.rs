@@ -76,7 +76,12 @@ fn counts(project: &Project) -> Result<(usize, usize), Invalid> {
                 .filter(|count| *count <= hex_project::MAX_CLIPS)
                 .ok_or(Invalid("authored MIDI evidence clip limit exceeded"))?;
             let notes = notes
-                .checked_add(source.notes().len())
+                .checked_add(
+                    source
+                        .playback_notes()
+                        .map_err(|e| crate::Invalid(e.0))?
+                        .len(),
+                )
                 .filter(|count| *count <= hex_project::midi_note_capacity())
                 .ok_or(Invalid("authored MIDI evidence note limit exceeded"))?;
             Ok((clips, notes))
@@ -109,16 +114,17 @@ pub(super) fn prepare(project: &Project) -> Result<Vec<Source>, Invalid> {
         ));
     }
     for (id, track, scene, start, length, source) in sources(project) {
+        let playback = source.playback_notes().map_err(|e| crate::Invalid(e.0))?;
         let mut notes = Vec::new();
         notes
-            .try_reserve_exact(source.notes().len())
+            .try_reserve_exact(playback.len())
             .map_err(|_| Invalid("could not reserve authored MIDI note identity index"))?;
         if notes.capacity() > hex_project::midi_note_capacity() {
             return Err(Invalid(
                 "authored MIDI identity capacity exceeds note limit",
             ));
         }
-        notes.extend(source.notes().iter().map(|note| NoteState {
+        notes.extend(playback.iter().map(|note| NoteState {
             id: note.id(),
             active: note.active(),
         }));

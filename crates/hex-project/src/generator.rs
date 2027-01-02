@@ -1,5 +1,7 @@
 //! Clip-local, source-beat note generation.
+mod playback;
 use crate::{BeatTime, Invalid, MidiNote, MidiNoteInsert};
+pub use playback::PlaybackNotes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
