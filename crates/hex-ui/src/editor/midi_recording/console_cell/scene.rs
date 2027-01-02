@@ -8,7 +8,8 @@ use hex_audio::{
     },
 };
 use hex_engine::{
-    LaunchQuantization, midi_capture::replay::Replay, session_playback::RecordedCell,
+    midi_capture::replay::Replay,
+    session_playback::{RecordedCell, recording_clock::Start},
 };
 use hex_session::{
     import_batch_decode::{AudioBatchContext, AudioBatchControl},
@@ -49,7 +50,7 @@ impl SceneTake {
         &mut self,
         client: &mut Client,
         source: AppliedAudioSource,
-        grid: LaunchQuantization,
+        grid: Start,
         midi: Option<(Target, Replay)>,
         document: Option<PathBuf>,
     ) -> Result<(), &'static str> {
@@ -450,6 +451,7 @@ impl EditorView {
 
     pub(super) fn arm_audio_scene(&mut self) -> Result<(), &'static str> {
         let state = self.state.as_ref().ok_or("open a project to record")?;
+        let console_start = self.console_recording_start();
         let audio = self.audio.as_mut().ok_or("connect an audio output")?;
         let source = audio
             .control
@@ -471,7 +473,7 @@ impl EditorView {
         scene.arm(
             &mut audio.control,
             source,
-            self.session_grid.quantization,
+            console_start,
             None,
             state.document_path.clone(),
         )?;
