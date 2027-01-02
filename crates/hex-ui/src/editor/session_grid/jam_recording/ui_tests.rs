@@ -481,3 +481,100 @@ fn a_midi_pad_launches_a_clip_like_its_button(cx: &mut TestAppContext) {
     });
     fixture.finish(cx);
 }
+
+fn assert_playing(jam: &Jam, track: TrackId, clip: ClipId) {
+    let route = jam.editor.read_with(&jam.visual, |v, _| {
+        let mut entries: [_; hex_audio::prepared::SESSION_ROUTE_CAPACITY] =
+            std::array::from_fn(|_| SessionRouteEntry::default());
+        let snapshot = v
+            .audio_status()
+            .unwrap()
+            .session_routes(&mut entries)
+            .unwrap();
+        entries[..snapshot.count]
+            .iter()
+            .find(|row| row.track_id == track.value())
+            .map(|row| row.owner)
+    });
+    assert_eq!(
+        route,
+        Some(SessionRouteOwner::Session {
+            clip_id: clip.value()
+        })
+    );
+}
+
+#[gpui::test]
+fn a_track_added_during_a_jam_records_from_its_first_launch(cx: &mut TestAppContext) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    let edit = |jam: &mut Jam, cmd: Command| {
+        jam.editor.update(&mut jam.visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(cmd)))
+        });
+        pump(&jam.editor, &mut jam.visual);
+        jam.catch_up();
+    };
+    jam.press("session-jam-record");
+    jam.command(PlaybackCommand::Play);
+    jam.launch(jam.clips[1]);
+    jam.run_until("existing phrase", |seen| {
+        seen.playing && seen.performance_frame > BEAT
+    });
+    let scene = jam.project().scenes()[0].id();
+    edit(
+        &mut jam,
+        MidiCommand::AddMidiTrack {
+            name: "New synth".into(),
+        }
+        .into(),
+    );
+    let track = jam.project().tracks()[2].id();
+    edit(
+        &mut jam,
+        ClipCommand::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "Riff B".into(),
+            source_length: BeatTime::from_quarters(4).unwrap(),
+        }
+        .into(),
+    );
+    let clip = jam
+        .project()
+        .session_cell(track, scene)
+        .unwrap()
+        .clip_id()
+        .unwrap();
+    jam.launch(clip);
+    jam.run_until("added phrase", |seen| {
+        seen.playing && seen.performance_frame > 3 * BEAT
+    });
+    assert_playing(&jam, track, clip);
+    let before = jam.project();
+    jam.command(PlaybackCommand::Stop);
+    jam.run_until("stopped", |seen| !seen.playing);
+    // The transport stopped at the callback. Placement completes on the worker.
+    pump(&jam.editor, &mut jam.visual);
+    let after = jam.project();
+    let [placed] = after.track(track).unwrap().midi_clips() else {
+        panic!(
+            "expected the new phrase, got {} clips · {}",
+            after.track(track).unwrap().midi_clips().len(),
+            jam.status()
+        );
+    };
+    assert_eq!(placed.name(), "Riff B");
+    assert_eq!(placed.start(), BeatTime::from_quarters(2).unwrap());
+    assert_eq!(after.track(jam.tracks[1]).unwrap().midi_clips().len(), 1);
+    jam.editor.update(&mut jam.visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&jam.editor, &mut jam.visual);
+    // Undo restores the content without recycling the recorded clip IDs.
+    let mut expected = before.snapshot();
+    expected.next_id = after.next_identity();
+    assert!(expected.next_id > before.next_identity());
+    assert_eq!(jam.project().snapshot(), expected);
+    jam.close();
+}
