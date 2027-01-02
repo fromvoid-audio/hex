@@ -11,14 +11,25 @@ impl EditorView {
         command: hex_engine::SessionPlaybackCommand,
         revision: u64,
     ) {
+        use hex_engine::SessionPlaybackCommand as Cmd;
         self.settings.playback.pending = None;
+        // A stopped count still belongs to the editor. A rolling count can
+        // already be reserved on the output without a clip to address.
+        let withdrawn = matches!(
+            command,
+            Cmd::StopAllClips { .. }
+                | Cmd::BackToArrangement { .. }
+                | Cmd::CancelPending { track: None }
+        ) && self
+            .active_recording_cell()
+            .is_some_and(|(track, _)| self.cancel_cell_start_on(track));
         let Some(audio) = self.audio.as_ref() else {
             self.error = Some("session playback requires an audio output".into());
             return;
         };
         // Stop and Cancel also address the take before its project edit is
         // published. Keep the route command for other clips in the same grid.
-        let take_action = audio.control.request_console_action(command);
+        let take_action = audio.control.request_console_action(command) || withdrawn;
         if self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.persistence.opening_project
