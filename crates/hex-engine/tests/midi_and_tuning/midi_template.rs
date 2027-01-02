@@ -1710,3 +1710,116 @@ fn origin_filters_chased_tails_and_orphan_offs_before_global_tempo_conversion_an
     );
     assert!(spans.is_empty());
 }
+
+#[test]
+fn live_generator_matches_baked_gates_across_loops_and_partitions() {
+    use hex_project::{
+        MidiCommand,
+        generator::{Control, Generator, Kind},
+    };
+    for kind in [Kind::Rail, Kind::Orbit, Kind::Drift] {
+        for looping in [false, true] {
+            let mut f = fixture(
+                48000,
+                beat(0),
+                beat(8),
+                beat(4),
+                beat(0),
+                looping.then_some((beat(0), beat(4))),
+            );
+            add_note(&mut f, beat(0), beat(1), 48);
+            let mut g = Generator::new(kind);
+            g.set(Control::Root, 67, Some(beat(2))).unwrap();
+            f.editor
+                .execute(
+                    MidiCommand::SetMidiGenerator {
+                        clip: f.clip,
+                        generator: Some(g),
+                    }
+                    .into(),
+                )
+                .unwrap();
+            let live = midi_events(f.editor.project()).unwrap();
+            assert!(live.iter().any(|e| e.pitch >= 67));
+            let (template, timing) = prepare(&f);
+            let end = timing.beat_to_frame(beat(8)).unwrap();
+            let mut ongoing = Vec::new();
+            for start in (0..end).step_by(127) {
+                ongoing.extend(query(
+                    &template,
+                    &timing,
+                    beat(0),
+                    start,
+                    (start + 127).min(end),
+                ));
+            }
+            assert_eq!(live, ongoing);
+            let onset = live
+                .iter()
+                .find(|e| e.pitch >= 67 && e.kind == MidiEventKind::NoteOn)
+                .unwrap()
+                .frame;
+            let render = |project: &Project| {
+                let compiled =
+                    hex_engine::compile::project(project, &std::collections::BTreeMap::new())
+                        .unwrap();
+                let mut renderer = hex_engine::Renderer::new(&compiled);
+                renderer.seek(onset);
+                renderer.play();
+                let mut samples = [[0.0_f32; 2]; 256];
+                renderer.render(&mut samples).unwrap();
+                samples
+            };
+            let heard = render(f.editor.project());
+            assert!(heard.iter().any(|frame| frame[0] != 0.));
+            let pad = hex_project::TrackKind::DrumPad {
+                receive_note: 48,
+                play_note: 61,
+            };
+            let routed = pad
+                .routed_arrangement(f.editor.project().track(f.track).unwrap())
+                .unwrap();
+            let mapped = routed.midi_clips()[0].source();
+            assert!(mapped.generator().is_none());
+            assert_eq!(
+                mapped.notes().len(),
+                f.editor
+                    .project()
+                    .midi_clip(f.clip)
+                    .unwrap()
+                    .source()
+                    .playback_notes()
+                    .unwrap()
+                    .iter()
+                    .filter(|n| n.pitch() == 48)
+                    .count()
+            );
+            assert!(mapped.notes().iter().all(|note| note.pitch() == 61));
+            f.editor
+                .execute(MidiCommand::BakeMidiGenerator { clip: f.clip }.into())
+                .unwrap();
+            assert_eq!(heard, render(f.editor.project()));
+            let musical = |events: Vec<hex_engine::midi_compile::CompiledMidiEvent>| {
+                let mut values = events
+                    .into_iter()
+                    .map(|e| {
+                        (
+                            e.frame,
+                            e.kind == MidiEventKind::NoteOn,
+                            e.pitch,
+                            e.velocity,
+                            e.channel,
+                            e.iteration,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                values.sort_unstable();
+                values
+            };
+            assert_eq!(
+                musical(live),
+                musical(midi_events(f.editor.project()).unwrap())
+            );
+        }
+    }
+}

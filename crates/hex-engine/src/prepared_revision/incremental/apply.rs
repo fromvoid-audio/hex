@@ -43,7 +43,8 @@ pub(super) fn prepare_arrangement_midi(
         let track = &project.tracks()[track_index];
         let projection = track
             .kind()
-            .routed_arrangement(&project.tracks()[source_index]);
+            .routed_arrangement(&project.tracks()[source_index])
+            .map_err(|e| crate::Invalid(e.0))?;
         let midi_source = projection.as_ref();
         let compiled = &mut arrangement.tracks[track_index];
 
@@ -111,7 +112,13 @@ pub(super) fn prepare_arrangement_midi(
                     )?);
                 if built_in_limits.is_some() {
                     for clip in midi_source.midi_clips().iter().filter(|c| c.active()) {
-                        for note in clip.source().notes().iter().filter(|n| n.active()) {
+                        for note in clip
+                            .source()
+                            .playback_notes()
+                            .map_err(|e| crate::Invalid(e.0))?
+                            .iter()
+                            .filter(|n| n.active())
+                        {
                             config
                                 .validate_event_note(note.pitch(), note.velocity())
                                 .map_err(|_| Invalid("mutable instrument note is unsupported"))?;

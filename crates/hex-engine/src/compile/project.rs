@@ -156,7 +156,8 @@ pub(super) fn compile_project_inner<'a>(
         };
         let projection = track
             .kind()
-            .routed_arrangement(&snapshot.tracks()[source_index]);
+            .routed_arrangement(&snapshot.tracks()[source_index])
+            .map_err(|e| crate::Invalid(e.0))?;
         let midi_source = projection.as_ref();
         let source_config = track
             .instrument()
@@ -195,7 +196,13 @@ pub(super) fn compile_project_inner<'a>(
             && let Some(instrument) = instrument_config.map(Arc::as_ref)
         {
             for clip in midi_source.midi_clips().iter().filter(|clip| clip.active()) {
-                for note in clip.source().notes().iter().filter(|note| note.active()) {
+                for note in clip
+                    .source()
+                    .playback_notes()
+                    .map_err(|e| crate::Invalid(e.0))?
+                    .iter()
+                    .filter(|note| note.active())
+                {
                     instrument
                         .validate_event_note(note.pitch(), note.velocity())
                         .map_err(|_| Invalid("mutable instrument note is unsupported"))?;

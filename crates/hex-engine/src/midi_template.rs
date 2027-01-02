@@ -369,12 +369,11 @@ impl PreparedMidiSourceTemplate {
                 .map_err(|_| MidiTemplateError::LoopPeriodTooShortForAdmission)?;
         }
 
+        let playback = source_data
+            .playback_notes()
+            .map_err(|e| MidiTemplateError::InvalidSource(e.0))?;
         let note_count = if active {
-            source_data
-                .notes()
-                .iter()
-                .filter(|note| note.active())
-                .count()
+            playback.iter().filter(|note| note.active()).count()
         } else {
             0
         };
@@ -407,11 +406,7 @@ impl PreparedMidiSourceTemplate {
                     .map_err(|error| MidiTemplateError::InvalidSource(error.0))?,
             )
         };
-        for note in source_data
-            .notes()
-            .iter()
-            .filter(|note| active && note.active())
-        {
+        for note in playback.iter().filter(|note| active && note.active()) {
             let note_start = note.start().raw();
             let note_end = note_start
                 .checked_add(note.duration().raw())

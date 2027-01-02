@@ -36,7 +36,12 @@ impl RoutedMidiPlan {
                     } else {
                         // Reflected loops expand into finite gates before routing.
                         // Account for those gates before allocating any templates.
-                        for note in clip.source().notes() {
+                        for note in clip
+                            .source()
+                            .playback_notes()
+                            .map_err(|e| crate::Invalid(e.0))?
+                            .iter()
+                        {
                             let n = match directed {
                                 Some(playback) => usize::try_from(
                                     playback
@@ -165,7 +170,13 @@ pub(super) fn prepare_clip(
         && mutable_limits.is_some()
         && let Some(instrument) = config.config.as_deref()
     {
-        for note in clip.source().notes().iter().filter(|note| note.active()) {
+        for note in clip
+            .source()
+            .playback_notes()
+            .map_err(|e| crate::Invalid(e.0))?
+            .iter()
+            .filter(|note| note.active())
+        {
             instrument
                 .validate_event_note(note.pitch(), note.velocity())
                 .map_err(|_| crate::Invalid("mutable Session instrument note is unsupported"))?;

@@ -88,12 +88,16 @@ pub fn midi_clip_preview(
     let end = start
         .checked_add(source.arrangement_duration().raw())
         .ok_or(Invalid("midi clip end beat overflow"))?;
+    let playback = clip
+        .source()
+        .playback_notes()
+        .map_err(|e| crate::Invalid(e.0))?;
     let mut plans = Vec::new();
     plans
-        .try_reserve_exact(clip.notes().len())
+        .try_reserve_exact(playback.len())
         .map_err(|_| Invalid("could not reserve midi preview notes"))?;
     let mut occurrence_count = 0_usize;
-    for note in clip.notes() {
+    for note in playback.iter() {
         let plan = source
             .note_occurrences(note.start(), note.duration())
             .map_err(|e| Invalid(e.0))?;
