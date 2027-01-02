@@ -125,7 +125,13 @@ impl EditorView {
         };
         let selection = self.created_note_selection_intent(&request);
         let pending_before = self.worker_requests_pending;
-        let resume = self.sampler_edit_resume_frame(&request);
+        let resume = match self.sampler_edit_resume_frame(&request) {
+            Ok(frame) => frame,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return false;
+            }
+        };
         if resume.is_some() {
             self.stop();
         }

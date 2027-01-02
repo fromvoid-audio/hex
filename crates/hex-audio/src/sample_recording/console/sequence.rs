@@ -270,7 +270,7 @@ impl Successor<'_> {
             return None;
         }
         if !take.midi
-            && at.saturating_sub(take.start.load(Acquire)) >= (take.samples.len() - FRAMES) as u64
+            && at.saturating_sub(take.start.load(Acquire)) >= (take.frames - FRAMES) as u64
         {
             return decline();
         }
