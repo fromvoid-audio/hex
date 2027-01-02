@@ -2,24 +2,27 @@
 use super::*;
 
 impl EditorView {
-    /// Rebuild only a current, rejected canonical graph. A fresh graph drops
-    /// effect history, so retain the user's transport intent and never restart
-    /// a superseded project, output or explicit transport action.
-    /// A streamed document's sampler edit replaces its output only while
-    /// stopped, so a playing edit stops first and resumes here at the same
-    /// frame (audio restarts at the cursor). Resident documents apply live.
-    pub(in super::super) fn sampler_edit_resume_frame(&self, request: &Request) -> Option<u64> {
+    /// Replacing a Verified Streaming sampler currently requires a stopped
+    /// output. Make that decision before changing transport or enqueuing the
+    /// edit, including while Play is waiting on its callback acknowledgement.
+    pub(in super::super) fn sampler_edit_resume_frame(
+        &self,
+        request: &Request,
+    ) -> Result<Option<u64>, &'static str> {
         if !matches!(request, Request::SamplerEdit(_))
             || self.audio_pub.document_audio_mode
                 != hex_session::DocumentAudioMode::VerifiedStreaming
         {
-            return None;
+            return Ok(None);
         }
-        let status = self.audio.as_ref()?.control.status()?;
-        status
-            .playing
-            .load(Acquire)
-            .then(|| status.position.load(Acquire))
+        let status = self.audio_status();
+        let playing = status.is_some_and(|s| s.playing.load(Acquire));
+        if self.live_mode_enabled() && (playing || self.desired_playing(false)) {
+            return Err(
+                "live mode kept playback running · edit the streamed sampler after playback or turn off live mode to allow a restart",
+            );
+        }
+        Ok(status.filter(|_| playing).map(|s| s.position.load(Acquire)))
     }
 
     pub(in crate::editor) fn tick_sampler_edit_resume(&mut self) -> bool {
