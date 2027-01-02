@@ -1267,7 +1267,7 @@ fn an_armed_device_keeps_the_punch_while_storage_opens() {
             take.job.permit_input_start_on_control();
         }
         let mut offset = 64;
-        while offset < 1152 || !take.job.waveform().is_some_and(|w| w.frames() == 1024) {
+        while offset < 1152 || take.job.waveform().is_none_or(|w| w.frames() != 1024) {
             assert!(emit(&mut callback, &map, offset, true));
             offset += 64;
             assert!(Instant::now() < deadline);
