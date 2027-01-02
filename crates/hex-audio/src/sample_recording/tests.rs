@@ -291,7 +291,8 @@ fn output_clock_index_keeps_confirmed_packets_gaps_and_terminal() {
             frames: 128,
             captured_at: playback,
             offset_frames: 64,
-        }],
+        }]
+        .into(),
         end: crate::input_capture::InputTakeEnd::Stopped,
         open_error: None,
     };

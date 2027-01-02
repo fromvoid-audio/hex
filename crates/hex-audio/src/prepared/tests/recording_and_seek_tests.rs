@@ -242,7 +242,8 @@ fn recorded_audible_clock_accounts_for_actual_main_limiter_delay() {
                 frames: 16,
                 captured_at: origin,
                 offset_frames: 5_088,
-            }],
+            }]
+            .into(),
             end: InputTakeEnd::Stopped,
             open_error: None,
         };

@@ -539,7 +539,8 @@ fn arrangement_candidate_refuses_mixed_clock_and_interruption_without_touching_t
             frames: 64,
             captured_at: StreamInstant::new(50, 0),
             offset_frames: 0,
-        }],
+        }]
+        .into(),
         end: InputTakeEnd::Stopped,
         open_error: None,
     };
@@ -555,7 +556,7 @@ fn arrangement_candidate_refuses_mixed_clock_and_interruption_without_touching_t
     // A console take stands on its own frames, without a common clock.
     assert_eq!(outcome.console_take(source()).unwrap(), temp.0.as_path());
     if let CoordinatedOutcome::Completed { input, .. } = &mut outcome {
-        input.timing[0].frames = 63;
+        input.timing.last_mut().unwrap().frames = 63;
     }
     assert!(matches!(
         outcome.console_take(source()),
