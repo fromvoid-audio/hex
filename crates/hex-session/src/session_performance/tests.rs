@@ -1032,3 +1032,99 @@ fn after_a_delivery_gap_the_clock_never_extends_the_last_known_route() {
         SessionPerformanceError::Overflow
     );
 }
+
+#[test]
+fn a_track_added_after_recording_starts_owns_only_its_confirmed_range() {
+    use hex_project::{ClipCommand, Editor, Project, TrackCommand};
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "Band".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("expected a new project item")
+    };
+    let Created::Track(track) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "Existing".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("expected a new project item")
+    };
+    let mut capture =
+        SessionPerformanceCapture::new(editor.project(), start(clock(2_000), &[track]));
+    assert!(capture.observe(clock(4_000)));
+    let Created::Track(extra) = editor
+        .execute(
+            TrackCommand::AddTrack {
+                name: "New synth".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("expected a new project item")
+    };
+    let earlier = silence(extra, 1_000, 1_000);
+    let unrelated = DeliveredRouteTransition {
+        transport_epoch: 2,
+        ..silence(extra, 4_000, 4_000)
+    };
+    capture.record(&[earlier, unrelated], false);
+    assert!(capture.resolve(editor.project()).unwrap().is_empty());
+    for id in [track, extra] {
+        let Created::SessionClip(clip) = editor
+            .execute(
+                ClipCommand::CreateSessionMidiClip {
+                    track: id,
+                    scene,
+                    name: "Phrase".into(),
+                    source_length: BeatTime::ONE,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("expected a new project item")
+        };
+        let mut item = silence(id, 8_000, 8_000);
+        if id == extra {
+            item.transition.previous = AppliedSessionRouteTarget::Silence;
+        }
+        item.transition.scene = Some(scene);
+        item.transition.target = AppliedSessionRouteTarget::SessionMidi {
+            clip,
+            origin: SessionMidiOrigin::new(item.transition.beat, BeatTime::ZERO),
+        };
+        capture.record(&[item], false);
+    }
+    assert!(capture.observe(clock(16_000)));
+    assert_eq!(capture.first_unconfirmed_frame(), None);
+    editor
+        .execute(TrackCommand::RemoveTrack(extra).into())
+        .unwrap();
+    assert_eq!(
+        capture.resolve(editor.project()).unwrap_err(),
+        SessionPerformanceError::TrackRemoved
+    );
+    assert!(editor.undo());
+    let take = capture.resolve(editor.project()).unwrap();
+    assert_eq!(take.range(), Some((8_000, 16_000)));
+    let command = take.command();
+    editor.execute(command).unwrap();
+    let counts = [track, extra].map(|id| editor.project().track(id).unwrap().midi_clips().len());
+    assert_eq!(counts, [1, 1]);
+    let added = editor.project().track(extra).unwrap();
+    assert_eq!(
+        added.midi_clips()[0].start(),
+        BeatTime::from_quarters(2).unwrap()
+    );
+}
