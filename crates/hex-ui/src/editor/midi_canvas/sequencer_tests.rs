@@ -13,59 +13,67 @@ fn click(visual: &mut VisualTestContext, label: &'static str) {
     visual.run_until_parked();
 }
 
+fn open_console(
+    editor: &gpui::Entity<super::EditorView>,
+    visual: &mut VisualTestContext,
+    cx: &mut TestAppContext,
+) {
+    editor.update(cx, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                ClipCommand::AddScene {
+                    name: "steps".into()
+                }
+                .into()
+            ))
+        )
+    });
+    pump(editor, visual);
+    let (track, scene) = editor.read_with(cx, |v, _| {
+        (
+            v.selected_track.unwrap(),
+            v.state.as_ref().unwrap().project.scenes()[0].id(),
+        )
+    });
+    editor.update(cx, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "kit".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap()
+                }
+                .into()
+            ))
+        )
+    });
+    pump(editor, visual);
+    editor.update(cx, |v, cx| {
+        let hex_project::SessionCellContent::Midi(source) = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .session_cell(track, scene)
+            .unwrap()
+        else {
+            panic!()
+        };
+        v.select_session_midi(track, scene, source.id());
+        v.mode = EditorMode::Session;
+        cx.notify();
+    });
+    visual.run_until_parked();
+}
+
 #[gpui::test]
 fn steps_share_notes_selection_and_history_between_both_editors(cx: &mut TestAppContext) {
     for console in [false, true] {
         let cx = &mut cx.new_app();
         let (mut visual, editor, _env, arrangement) = fixture(cx);
         if console {
-            editor.update(cx, |v, _| {
-                assert!(
-                    v.enqueue(Request::Edit(
-                        ClipCommand::AddScene {
-                            name: "steps".into()
-                        }
-                        .into()
-                    ))
-                )
-            });
-            pump(&editor, &mut visual);
-            let (track, scene) = editor.read_with(cx, |v, _| {
-                (
-                    v.selected_track.unwrap(),
-                    v.state.as_ref().unwrap().project.scenes()[0].id(),
-                )
-            });
-            editor.update(cx, |v, _| {
-                assert!(
-                    v.enqueue(Request::Edit(
-                        ClipCommand::CreateSessionMidiClip {
-                            track,
-                            scene,
-                            name: "kit".into(),
-                            source_length: BeatTime::from_quarters(4).unwrap()
-                        }
-                        .into()
-                    ))
-                )
-            });
-            pump(&editor, &mut visual);
-            editor.update(cx, |v, cx| {
-                let hex_project::SessionCellContent::Midi(source) = v
-                    .state
-                    .as_ref()
-                    .unwrap()
-                    .project
-                    .session_cell(track, scene)
-                    .unwrap()
-                else {
-                    panic!()
-                };
-                v.select_session_midi(track, scene, source.id());
-                v.mode = EditorMode::Session;
-                cx.notify();
-            });
-            visual.run_until_parked();
+            open_console(&editor, &mut visual, cx);
         }
         let before = editor.read_with(cx, |v, _| {
             (
@@ -201,4 +209,71 @@ fn steps_preserve_off_grid_notes_and_edit_their_gate_and_velocity(cx: &mut TestA
             super::midi_drag::MidiGrid::Sixteenth
         );
     });
+}
+
+#[gpui::test]
+fn generator_window_layers_ghosts_and_bakes_one_ordinary_phrase(cx: &mut TestAppContext) {
+    for console in [false, true] {
+        let cx = &mut cx.new_app();
+        let (mut visual, editor, _env, _clip) = fixture(cx);
+        if console {
+            open_console(&editor, &mut visual, cx);
+        }
+        let initial = cx.windows();
+        click(&mut visual, "open midi generators");
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find(|h| !initial.contains(h))
+            .expect("floating generator");
+        let mut panel = VisualTestContext::from_window(handle, cx);
+        for (selector, kind) in [
+            ("generator-rail", hex_project::generator::Kind::Rail),
+            ("generator-orbit", hex_project::generator::Kind::Orbit),
+            ("generator-drift", hex_project::generator::Kind::Drift),
+        ] {
+            click(&mut panel, selector);
+            pump(&editor, &mut visual);
+            panel.run_until_parked();
+            editor.read_with(cx, |v, _| {
+                let source = v.midi_clip().unwrap();
+                assert!(source.notes().is_empty());
+                assert_eq!(source.generator().unwrap().kind, kind);
+                assert!(!source.generated_notes().unwrap().is_empty());
+            });
+            assert!(
+                visual.debug_bounds("midi-generator-ghost").is_some(),
+                "{kind:?}"
+            );
+            if kind == hex_project::generator::Kind::Rail {
+                click(&mut panel, "generator-step-1");
+                pump(&editor, &mut visual);
+                editor.read_with(cx, |v, _| {
+                    assert!(v.midi_clip().unwrap().generator().unwrap().steps[1] > 0)
+                });
+            }
+        }
+        assert!(visual.debug_bounds("midi-generator-ghost").is_some());
+        let count = editor.read_with(cx, |v, _| {
+            v.midi_clip().unwrap().generated_notes().unwrap().len()
+        });
+        click(&mut panel, "generator-bake");
+        pump(&editor, &mut visual);
+        editor.read_with(cx, |v, _| {
+            let source = v.midi_clip().unwrap();
+            assert!(source.generator().is_none());
+            assert_eq!(source.notes().len(), count);
+        });
+        assert!(visual.debug_bounds("midi-generator-ghost").is_none());
+
+        editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        assert!(visual.debug_bounds("midi-generator-ghost").is_some());
+        click(&mut panel, "generator-remove");
+        pump(&editor, &mut visual);
+        editor.read_with(cx, |v, _| {
+            let source = v.midi_clip().unwrap();
+            assert!(source.generator().is_none() && source.notes().is_empty());
+        });
+    }
 }

@@ -575,6 +575,18 @@ for a quick edit without a link, use the clip menu.
 - **apply rhythm gate** turns the copied rhythm into volume automation.
 - **clip variations…** lets you try changes to notes or audio. press `r` for another variation, `space` to play or pause, `return` to keep it or `escape` to cancel.
 
+## generating notes
+
+click **generate** in the midi editor. choose one generator for the clip and play the track through its instrument. closing the window keeps the generator playing. choosing another replaces the live pattern and its moves.
+
+- **rail** plays pitched steps. drag across the columns to draw a melody. the bottom is a rest, then the root, then semitones above it. change length to repeat a shorter phrase.
+- **orbit** spreads pulses evenly over the cycle. rotate moves the hits together. pulses above the cycle length fill every step.
+- **drift** walks a minor scale. set range in scale steps and density in percent. change seed to find a new path. a seed plays the same path again.
+
+choose a division from 1/4 to 1/32. **gate** sets how much of each step sounds. turn on **record moves** and adjust controls while the clip plays. changes take effect at the next step and repeat with the clip. division stays fixed across the phrase. **clear moves** returns to the underlying settings.
+
+translucent notes play alongside the editable notes. an existing note, even a muted one, takes priority over an overlapping generated note of the same pitch. **remove** discards the live layer. **bake midi** keeps the generated notes and disconnects the generator in one undoable edit. you can now edit those notes or layer a new generator over them. make a shared instance unique before baking.
+
 ## step sequencer and fold
 
 click **steps** in an arrangement or console midi clip to switch from the piano roll to the step sequencer. both views edit the same notes and share the selection and undo history.
