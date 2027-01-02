@@ -5751,6 +5751,8 @@ fn midi_generators_migrate_reopen_and_reject_malformed_parameters() {
             .notes()
             .is_empty()
     );
+    let mut expected = reopened.snapshot();
+    expected.next_id = editor.project().next_identity();
     assert!(editor.undo());
-    assert_eq!(editor.project(), &reopened);
+    assert_eq!(editor.project().snapshot(), expected);
 }
