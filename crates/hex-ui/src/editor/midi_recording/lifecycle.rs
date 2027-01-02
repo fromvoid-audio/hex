@@ -48,6 +48,9 @@ impl EditorView {
             return None;
         }
         let hardware = self.controller_capture_activation(input).ok()?;
+        if hardware.is_none() {
+            input.ensure_output_activation_on_control().ok()?;
+        }
         input
             .validate_output_and_hardware_for_capture(
                 input.output_epoch_on_control()?,
@@ -293,6 +296,25 @@ impl EditorView {
                 self.error =
                     Some("select an arrangement midi track or clip before recording".into());
                 return;
+            };
+            let position = if let Some(punch) = self.arrangement_punch() {
+                let region = state
+                    .project
+                    .loop_region()
+                    .filter(|r| r.enabled())
+                    .map(|r| (r.start(), r.end()));
+                let Some((frame, _)) = hex_engine::midi_capture::advance_midi_capture_clock(
+                    position,
+                    0,
+                    punch.saturating_sub(performance_frame),
+                    region,
+                ) else {
+                    self.error = Some("invalid arrangement punch position".into());
+                    return;
+                };
+                frame
+            } else {
+                position
             };
             let binding = MidiTakeBinding::capture_track_with_overdub(
                 &state.project,

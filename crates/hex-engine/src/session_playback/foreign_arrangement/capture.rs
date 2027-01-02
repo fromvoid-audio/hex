@@ -9,6 +9,14 @@ use crate::{
 };
 
 impl ForeignArrangement {
+    pub(in crate::session_playback) fn has_recording_monitor(&self) -> bool {
+        self.has_capture()
+            && !self.midi_capture_active()
+            && self.keyboard.as_ref().is_some_and(|input| {
+                !input.detached && input.root.is_output_bound() && !input.root.is_cancelled()
+            })
+    }
+
     pub(in crate::session_playback) fn has_capture(&self) -> bool {
         self.capture.is_some()
     }

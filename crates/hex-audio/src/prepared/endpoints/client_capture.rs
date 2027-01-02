@@ -440,6 +440,18 @@ impl Client {
             .midi_recording
             .begin(target)
     }
+    /// Prepare a rolling Arrangement take before its first performance frame.
+    pub fn midi_begin_after_count(
+        &mut self,
+        target: crate::midi_recording::Target,
+        punch: u64,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .midi_recording
+            .begin_at(target, Some(punch))
+    }
     pub fn midi_finish(&self) {
         if let Some(e) = self.endpoints.owner_ref() {
             e.midi_recording.finish();
