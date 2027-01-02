@@ -481,7 +481,7 @@ impl SessionPlayback {
     pub(crate) fn transfer_recording_routes(
         &mut self,
         tracks: &[u64],
-        quantization: LaunchQuantization,
+        start: impl Into<crate::session_playback::recording_clock::Start>,
     ) -> Result<(), SessionPlaybackError> {
         if tracks.is_empty()
             || tracks.len() > MAX_RECORDED_TRACKS
@@ -490,7 +490,12 @@ impl SessionPlayback {
         {
             return Err(SessionPlaybackError::InvalidCommand);
         }
-        let (frame, beat) = self.scheduled_at(quantization)?;
+        let start = start.into();
+        let quantization = start.grid;
+        // Transfer at the punch itself, including an immediate punch in the
+        // middle of the render span. An earlier boundary can still be audible.
+        let (frame, beat) =
+            self.scheduled_from(quantization, start.earliest.max(self.performance_frame()))?;
         let moment = self.route_moment(frame, beat)?;
         self.begin_route_plan_scratch();
         for (i, &id) in tracks.iter().enumerate() {

@@ -141,3 +141,26 @@ fn a_new_punch_never_completes_a_stop_or_releases_an_insert_cut() {
         SessionPlaybackOwner::Silence
     );
 }
+
+#[test]
+fn an_immediate_counted_punch_leaves_the_previous_owner_until_the_cut() {
+    let mut session = running(1);
+    let id = session.route_status(0).unwrap().track.value();
+    let start = crate::session_playback::recording_clock::Start {
+        grid: LaunchQuantization::Immediate,
+        earliest: 61,
+    };
+    session.transfer_recording_routes(&[id], start).unwrap();
+    let route = session.route_status(0).unwrap();
+    assert_eq!(route.pending.unwrap().performance_frame, 61);
+    session.render(&mut [[0.0; 2]; 24]).unwrap();
+    assert_eq!(
+        session.route_status(0).unwrap().owner,
+        SessionPlaybackOwner::Arrangement
+    );
+    session.render(&mut [[0.0; 2]; 1]).unwrap();
+    assert_eq!(
+        session.route_status(0).unwrap().owner,
+        SessionPlaybackOwner::Silence
+    );
+}

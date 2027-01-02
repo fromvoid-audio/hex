@@ -151,6 +151,7 @@ impl EditorView {
         inputs: &[(OutputCaptureId, f32)],
         document: Option<PathBuf>,
     ) {
+        let console_start = self.console_recording_start();
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
@@ -174,7 +175,7 @@ impl EditorView {
                 binding.track.value(),
                 scene.value(),
                 &mut reader,
-                self.session_grid.quantization,
+                console_start,
             )
         {
             reader.stop();

@@ -733,12 +733,17 @@ impl Playback {
     /// Project a pending recording against this graph's performance clock.
     pub fn recording_start(
         &self,
-        grid: crate::LaunchQuantization,
+        start: impl Into<crate::session_playback::recording_clock::Start>,
         epoch: u64,
     ) -> Option<crate::session_playback::recording_clock::Boundary> {
+        let start = start.into();
         self.runtime
             .session()?
-            .recording_start(grid, epoch, self.performance_frame())
+            .recording_start(
+                start.grid,
+                epoch,
+                start.earliest.max(self.performance_frame()),
+            )
             .ok()
     }
 
@@ -747,7 +752,7 @@ impl Playback {
     pub fn transfer_recording_routes(
         &mut self,
         tracks: &[u64],
-        grid: crate::LaunchQuantization,
+        start: impl Into<crate::session_playback::recording_clock::Start>,
     ) -> Result<(), PlaybackActionError> {
         if self.pending_transport_fade().is_some() || self.device_insert_cut_pending() {
             return Err(PlaybackActionError::Session(
@@ -757,7 +762,7 @@ impl Playback {
         self.runtime
             .session_mut()
             .ok_or(PlaybackActionError::SessionNotPrepared)?
-            .transfer_recording_routes(tracks, grid)
+            .transfer_recording_routes(tracks, start)
             .map_err(PlaybackActionError::Session)
     }
 

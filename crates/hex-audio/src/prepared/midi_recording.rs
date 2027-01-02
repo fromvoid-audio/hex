@@ -208,7 +208,7 @@ impl Callback {
                     active
                         .playback
                         .arm_midi_capture(
-                            target.capture,
+                            self.capture.midi_recording().render_binding(target),
                             &self.transport.status().keyboard_activation,
                         )
                         .map_err(|_| AbortReason::ArmRefused)?;
