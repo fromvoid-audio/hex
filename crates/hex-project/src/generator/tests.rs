@@ -175,7 +175,10 @@ fn live_layer_and_bake_are_reversible_without_rewriting_authored_notes() {
         );
     }
     assert!(editor.undo());
-    assert_eq!(editor.project(), &live);
+    // Undo restores musical state while keeping allocated identities retired.
+    let mut expected = live.snapshot();
+    expected.next_id = baked.next_identity();
+    assert_eq!(editor.project().snapshot(), expected);
     assert!(editor.redo());
     assert_eq!(editor.project(), &baked);
 }
