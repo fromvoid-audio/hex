@@ -829,9 +829,15 @@ mod control_moves {
     }
 }
 
-#[test]
-fn a_long_set_keeps_every_applied_change_and_one_undo() {
-    use hex_project::{ClipCommand, ConsoleElapsed, Editor, Project, TrackCommand};
+fn performance_scene(
+    count: usize,
+) -> (
+    hex_project::Editor,
+    hex_project::SceneId,
+    Vec<TrackId>,
+    Vec<ClipId>,
+) {
+    use hex_project::{ClipCommand, Editor, Project, TrackCommand};
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Scene(scene) = editor
         .execute(
@@ -846,7 +852,7 @@ fn a_long_set_keeps_every_applied_change_and_one_undo() {
     };
     let mut tracks = Vec::new();
     let mut clips = Vec::new();
-    for i in 0..16 {
+    for i in 0..count {
         let Created::Track(track) = editor
             .execute(
                 TrackCommand::AddTrack {
@@ -875,6 +881,56 @@ fn a_long_set_keeps_every_applied_change_and_one_undo() {
         tracks.push(track);
         clips.push(clip);
     }
+    (editor, scene, tracks, clips)
+}
+
+#[test]
+fn a_full_take_can_be_placed_in_track_subsets_after_capacity_refusal() {
+    let (mut editor, scene, tracks, clips) = performance_scene(64);
+    let mut capture = SessionPerformanceCapture::new(editor.project(), start(clock(0), &tracks));
+    let mut owners = [AppliedSessionRouteTarget::Arrangement; 64];
+    let length = 32 * 4_000;
+    for step in 1..=256 {
+        let at = step * length;
+        for (i, &track) in tracks.iter().enumerate() {
+            let mut item = silence(track, at, at);
+            item.transition.scene = Some(scene);
+            item.transition.target = AppliedSessionRouteTarget::SessionMidi {
+                clip: clips[i],
+                origin: SessionMidiOrigin::launch(item.transition.beat),
+            };
+            item.transition.previous = std::mem::replace(&mut owners[i], item.transition.target);
+            capture.record(&[item], false);
+        }
+        assert!(capture.observe(clock(at + length)));
+    }
+    let before = editor.project().clone();
+    assert_eq!(before.remaining_clip_slots(), hex_project::MAX_CLIPS - 64);
+    let full = capture.resolve(editor.project()).unwrap();
+    assert_eq!(
+        editor.execute(full.command()).unwrap_err().0,
+        "clip limit reached"
+    );
+    assert_eq!(editor.project(), &before);
+    for half in tracks.chunks_exact(32) {
+        let mut part = capture.clone();
+        part.retain_tracks(|id| half.contains(&id));
+        let take = part.resolve(editor.project()).unwrap();
+        editor.execute(take.command()).unwrap();
+        for &id in &tracks {
+            assert_eq!(
+                editor.project().track(id).unwrap().midi_clips().len(),
+                if half.contains(&id) { 256 } else { 0 }
+            );
+        }
+        assert!(editor.undo());
+    }
+}
+
+#[test]
+fn a_long_set_keeps_every_applied_change_and_one_undo() {
+    use hex_project::{ClipCommand, ConsoleElapsed};
+    let (mut editor, scene, tracks, clips) = performance_scene(16);
     let mut before = editor.project().snapshot();
     let mut capture = SessionPerformanceCapture::new(editor.project(), start(clock(0), &tracks));
     let mut previous = [AppliedSessionRouteTarget::Arrangement; 16];

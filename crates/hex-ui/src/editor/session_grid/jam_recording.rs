@@ -1,5 +1,6 @@
 //! Record launches, stops and control moves from the console into the arrangement.
 use super::*;
+mod placement;
 use hex_audio::prepared::{
     SessionRouteEntry, SessionRouteOwner, SessionRouteSnapshot, Status, TransportObservation,
 };
@@ -10,6 +11,7 @@ use hex_session::session_performance::{
     DeliveredRouteTransition, MAX_SESSION_PERFORMANCE_EVENTS, SessionPerformanceCapture,
     SessionPerformanceClock, SessionPerformanceError, SessionPerformanceStart,
 };
+use placement::Placement;
 use std::sync::atomic::Ordering::Acquire;
 
 #[derive(Default)]
@@ -29,6 +31,9 @@ enum Phase {
     Finishing(Box<Jam>),
     /// Finished, but writing it would replace arrangement clips or lose moves.
     Confirming(Box<Jam>),
+    /// The project worker owns the edit. The editor keeps the recording
+    /// until the matching terminal, including through backpressure.
+    Writing(Box<Placement>),
 }
 
 struct Jam {
@@ -38,6 +43,7 @@ struct Jam {
     moves: Moves,
     interruption: Option<&'static str>,
     preview_revision: Option<u64>,
+    can_split: bool,
 }
 
 /// Control moves of a jam, in the times of the automation capture history.
@@ -212,6 +218,22 @@ impl EditorView {
                     )
                     .debug_selector(|| "session-jam-replace".into()),
                 )
+                .when(
+                    matches!(&self.session_grid.jam.phase, Phase::Confirming(jam) if jam.can_split),
+                    |row| {
+                        let button = self.session_icon(
+                            theme,
+                            "↳",
+                            "write selected launches · keep the rest of the jam",
+                            "session-jam-selected",
+                            cx.listener(|view, _, _, cx| {
+                                view.write_selected_jam_tracks();
+                                cx.notify();
+                            }),
+                        );
+                        row.child(button.debug_selector(|| "session-jam-selected".into()))
+                    },
+                )
                 .child(self.discard_jam_button(theme, cx));
         }
         let recording = self.session_grid.jam.is_recording();
@@ -282,19 +304,26 @@ impl EditorView {
                 self.status = "jam recording canceled".into();
             }
             Phase::Recording(jam) => self.finish_jam_recording(jam),
-            other @ (Phase::Finishing(_) | Phase::Confirming(_)) => {
+            other @ (Phase::Finishing(_) | Phase::Confirming(_) | Phase::Writing(_)) => {
                 self.session_grid.jam.phase = other;
             }
         }
     }
 
     pub(super) fn discard_jam_recording(&mut self) {
+        if matches!(self.session_grid.jam.phase, Phase::Writing(_)) {
+            return;
+        }
         self.session_grid.jam.phase = Phase::Idle;
         self.recording.capture_automation.set_performance(false);
         self.status = "jam recording discarded".into();
     }
 
     pub(super) fn replace_with_jam_recording(&mut self) {
+        if self.edit_pending() {
+            self.status = "finish the current edit before retrying the jam".into();
+            return;
+        }
         match std::mem::take(&mut self.session_grid.jam.phase) {
             Phase::Confirming(jam) => {
                 let current = jam.preview_revision.is_some_and(|revision| {
@@ -441,18 +470,12 @@ impl EditorView {
         let (commands, controls, through) = plan.map_or((Vec::new(), 0, None), |plan| {
             (plan.commands, plan.controls, Some(plan.through))
         });
-        if self.enqueue(Request::Edit(take.command_with(commands))) {
-            if let Some(time) = through {
-                self.recording.capture_automation.consume_after_edit(time);
-            }
-            self.status = match controls {
-                0 => format!("jam recorded to {bars}"),
-                1 => format!("jam recorded to {bars} · 1 control"),
-                count => format!("jam recorded to {bars} · {count} controls"),
-            };
-        } else {
-            self.session_grid.jam.phase = Phase::Confirming(jam);
-        }
+        let message = match controls {
+            0 => format!("jam recorded to {bars}"),
+            1 => format!("jam recorded to {bars} · 1 control"),
+            count => format!("jam recorded to {bars} · {count} controls"),
+        };
+        self.submit_jam(jam, take.command_with(commands), message, through, None);
     }
 
     fn drain_jam_transitions(&mut self) -> (Vec<DeliveredRouteTransition>, bool) {
@@ -560,6 +583,7 @@ impl EditorView {
             before: Arc::clone(&state.project),
             interruption: None,
             preview_revision: None,
+            can_split: false,
             moves: Moves::Recording {
                 from: waiting.stopped_ns.unwrap_or(now),
                 through: now,

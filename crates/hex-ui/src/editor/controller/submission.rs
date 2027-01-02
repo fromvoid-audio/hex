@@ -43,6 +43,7 @@ pub(super) struct PendingKinds {
     /// Read-only host observations are polled but never block editor gestures.
     parameter_observation: bool,
     recording_mix: bool,
+    jam: bool,
     solo: bool,
     trim: bool,
     loop_region: bool,
@@ -93,6 +94,7 @@ impl PendingKinds {
             // Non-registry request classifications (observations or non-preview intents):
             parameter_observation: _,
             recording_mix: _,
+            jam: _,
             solo: _,
             group_selection: _,
             gain_take: _,
@@ -288,6 +290,7 @@ impl EditorView {
             kinds: PendingKinds {
                 parameter_observation: is_initial_observation(request),
                 recording_mix: self.is_recording_mix_edit(request),
+                jam: self.session_grid.jam.matches_placement(request),
                 solo: is_solo_edit(request),
                 trim: self.pending_trim_matches(request),
                 loop_region: self.pending_loop_matches(request),
@@ -380,6 +383,9 @@ impl EditorView {
                 self.recording
                     .console_automation
                     .solo_submitted(generation, pending);
+            }
+            if kinds.jam {
+                self.session_grid.jam.placement_submitted(pending);
             }
             if kinds.recording_mix {
                 self.recording.audio.mix_submitted(generation, pending);
@@ -570,6 +576,9 @@ impl EditorView {
         if matches!(request, Request::RestoreStoppedPlayback) {
             visible |= self.audio_pub.stopped_playback_restore.take().is_some();
             self.audio_pub.deferred_play = None;
+        }
+        if kinds.jam {
+            visible |= self.session_grid.jam.keep_placement();
         }
         if kinds.sample_drop {
             visible |= self.browser.pending_sample_drop.take().is_some();
