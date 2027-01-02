@@ -113,6 +113,17 @@ impl<'a> Scheduled<'a> {
     pub fn window(self) -> Result<Window<'a>, Invalid> {
         self.window_at(self.launch_frame)
     }
+
+    /// The first attack that can reach a paired print after its cut. Use the
+    /// quantized gate and the destination tempo, just as the first replay does.
+    pub fn first_attack_frame(self) -> Result<Option<u64>, Invalid> {
+        let Some(gate) = self.window()?.attacks(0..self.period()?).next() else {
+            return Ok(None);
+        };
+        let beat = self.launch_beat.checked_add(gate.start).ok_or(CLOCK)?;
+        let frame = self.replay.frame(beat)?;
+        Ok((frame < self.stop_frame).then_some(frame))
+    }
 }
 
 impl Replay {
