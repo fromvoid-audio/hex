@@ -366,8 +366,17 @@ impl EditorView {
         revision: u64,
         generation: u64,
     ) -> bool {
-        !self.edit_pending()
-            && self.project_generation == generation
+        !self.edit_pending() && self.session_identity_current(revision, generation)
+    }
+
+    // Stop and return must reach the take owner while recording blocks edits.
+    // The command dispatcher still guards ordinary playback against pending edits.
+    pub(in crate::editor::session_grid) fn session_identity_current(
+        &self,
+        revision: u64,
+        generation: u64,
+    ) -> bool {
+        self.project_generation == generation
             && self
                 .state
                 .as_ref()
