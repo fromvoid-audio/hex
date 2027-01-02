@@ -344,8 +344,22 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         PlaybackProfile::Stages | PlaybackProfile::Contended { stages: true }
     )
     .then(|| Vec::with_capacity((WARMUP + SAMPLES) as usize));
+    // A normal test thread competes with every load generator but the
+    // device callback has its own deadline. Keep both profiles observable.
+    let constrained = std::env::var_os("HEX_PLAYBACK_PROFILE_DEADLINE").is_some();
+    #[cfg(not(target_os = "macos"))]
+    assert!(!constrained, "no deadline policy on this host");
+    #[cfg(target_os = "macos")]
+    let mut policy = constrained.then(|| {
+        hex_audio::worker_fixture::paced_callback_policy(budget).expect("callback pacing policy")
+    });
+    println!("dense_driver constrained={constrained}");
     let mut target = Instant::now();
     for index in 0..WARMUP + SAMPLES {
+        #[cfg(target_os = "macos")]
+        if let Some(policy) = &mut policy {
+            policy.enter().expect("apply callback deadline");
+        }
         if let Some(until) = target.checked_duration_since(Instant::now()) {
             std::thread::sleep(until);
         }
@@ -364,6 +378,10 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
             );
             (begin, elapsed)
         };
+        #[cfg(target_os = "macos")]
+        if let Some(policy) = &mut policy {
+            policy.leave().expect("restore driver policy");
+        }
         let start_lateness = begin.saturating_duration_since(target);
         if index >= WARMUP {
             times.push(elapsed);

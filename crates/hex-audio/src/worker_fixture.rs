@@ -12,6 +12,21 @@ pub use crate::input_capture::fixture::{
 /// Sized for a loaded developer machine. Only a stuck writer reaches it.
 const WRITER_HANG_GUARD: Duration = Duration::from_secs(30);
 
+/// An opt-in pacing policy for the thread standing in for device callbacks.
+/// Never applied to an actual output, its controller or a worker. The caller
+/// must leave it before running control work between paced renders.
+#[cfg(target_os = "macos")]
+pub fn paced_callback_policy(
+    period: Duration,
+) -> Result<cpal::platform::CoreAudioWorkerTimeConstraint, cpal::Error> {
+    let constraint = period.mul_f64(0.9);
+    cpal::platform::CoreAudioWorkerTimeConstraint::for_current_thread(
+        period,
+        constraint / 2,
+        constraint,
+    )
+}
+
 pub struct HeadlessBackend {
     data: Option<Guard<NativeCallbackOwner>>,
     errors: Option<Guard<ErrorCallbackOwner>>,
