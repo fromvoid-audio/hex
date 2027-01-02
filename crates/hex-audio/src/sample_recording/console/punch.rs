@@ -18,7 +18,16 @@ pub(crate) struct Request<'a> {
 }
 
 impl Control {
+    #[cfg(test)]
     pub(crate) fn prepare_console(&mut self, request: Request<'_>) -> Result<(), Invalid> {
+        self.prepare_console_at(request, 0)
+    }
+
+    pub(crate) fn prepare_console_at(
+        &mut self,
+        request: Request<'_>,
+        earliest: u64,
+    ) -> Result<(), Invalid> {
         let (midi, reader, replay) = match request.input {
             Input::Midi(id, replay) => (Some(id), None, Some(replay)),
             Input::Audio(reader) => (None, Some(reader), None),
@@ -32,6 +41,7 @@ impl Control {
             midi.map(|_| UNSET),
         )?;
         take.admission.grid = Some(request.grid);
+        take.admission.earliest = earliest;
         take.admission.midi_id = midi;
         self.publish_take(take, reader, replay)
     }
@@ -50,6 +60,7 @@ impl Control {
 
 pub(super) struct Admission {
     pub(super) grid: Option<LaunchQuantization>,
+    pub(super) earliest: u64,
     pub(super) midi_id: Option<u64>,
     input_ready: AtomicBool,
     origin: AtomicU64,
@@ -60,6 +71,7 @@ impl Default for Admission {
     fn default() -> Self {
         Self {
             grid: None,
+            earliest: 0,
             midi_id: None,
             input_ready: AtomicBool::new(false),
             origin: AtomicU64::new(UNSET),
@@ -70,10 +82,18 @@ impl Default for Admission {
 }
 
 impl Take {
-    pub(crate) fn pending_grid(&self) -> Option<LaunchQuantization> {
+    pub(crate) fn pending_start(
+        &self,
+    ) -> Option<hex_engine::session_playback::recording_clock::Start> {
         self.admission
             .grid
             .filter(|_| self.start.load(Acquire) == UNSET)
+            .map(
+                |grid| hex_engine::session_playback::recording_clock::Start {
+                    grid,
+                    earliest: self.admission.earliest,
+                },
+            )
     }
 
     pub(crate) fn punch(&self) -> Option<(u64, u64)> {

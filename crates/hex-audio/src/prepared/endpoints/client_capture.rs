@@ -31,21 +31,25 @@ impl Client {
         &mut self,
         target: crate::midi_recording::Target,
         scene: u64,
-        grid: hex_engine::LaunchQuantization,
+        start: impl Into<hex_engine::session_playback::recording_clock::Start>,
         replay: hex_engine::midi_capture::replay::Replay,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
             .owner_mut()
             .ok_or(Invalid("audio client is closed"))?;
-        control.sample_recording.prepare_console(PunchRequest {
-            track: target.capture.track.value(),
-            scene,
-            generation: target.project_generation,
-            epoch: target.transport_epoch,
-            grid,
-            input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
-        })
+        let start = start.into();
+        control.sample_recording.prepare_console_at(
+            PunchRequest {
+                track: target.capture.track.value(),
+                scene,
+                generation: target.project_generation,
+                epoch: target.transport_epoch,
+                grid: start.grid,
+                input: PunchInput::Midi(target.capture.take_id, Box::new(replay)),
+            },
+            start.earliest,
+        )
     }
 
     pub fn arm_console_audio(
@@ -53,7 +57,7 @@ impl Client {
         track: u64,
         scene: u64,
         reader: &mut crate::sample_recording::Reader,
-        grid: hex_engine::LaunchQuantization,
+        start: impl Into<hex_engine::session_playback::recording_clock::Start>,
     ) -> Result<(), Invalid> {
         let control = self
             .endpoints
@@ -62,14 +66,18 @@ impl Client {
         let source = reader
             .source_binding()
             .ok_or(Invalid("missing recording source"))?;
-        control.sample_recording.prepare_console(PunchRequest {
-            track,
-            scene,
-            generation: source.context.project_generation,
-            epoch: control.status.transport_epoch.load(Acquire),
-            grid,
-            input: PunchInput::Audio(reader),
-        })
+        let start = start.into();
+        control.sample_recording.prepare_console_at(
+            PunchRequest {
+                track,
+                scene,
+                generation: source.context.project_generation,
+                epoch: control.status.transport_epoch.load(Acquire),
+                grid: start.grid,
+                input: PunchInput::Audio(reader),
+            },
+            start.earliest,
+        )
     }
 
     /// Reserve one scene in capture order (instrument, routed print, then
@@ -78,7 +86,7 @@ impl Client {
     pub fn arm_console_scene(
         &mut self,
         scene: u64,
-        grid: hex_engine::LaunchQuantization,
+        start: impl Into<hex_engine::session_playback::recording_clock::Start>,
         midi: Option<(
             crate::midi_recording::Target,
             hex_engine::midi_capture::replay::Replay,
@@ -97,7 +105,7 @@ impl Client {
         let target = midi.as_ref().map(|(target, _)| *target);
         let cells = control
             .sample_recording
-            .prepare_scene(scene, grid, epoch, midi, reader, physical)?;
+            .prepare_scene(scene, start, epoch, midi, reader, physical)?;
         if let Some(target) = target
             && let Err(reason) = control.midi_recording.begin(target)
         {
@@ -439,6 +447,18 @@ impl Client {
             .ok_or("audio client is closed")?
             .midi_recording
             .begin(target)
+    }
+    /// Prepare a rolling Arrangement take before its first performance frame.
+    pub fn midi_begin_after_count(
+        &mut self,
+        target: crate::midi_recording::Target,
+        punch: u64,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .midi_recording
+            .begin_at(target, Some(punch))
     }
     pub fn midi_finish(&self) {
         if let Some(e) = self.endpoints.owner_ref() {

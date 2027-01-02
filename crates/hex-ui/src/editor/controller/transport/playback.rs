@@ -11,20 +11,30 @@ impl EditorView {
         command: hex_engine::SessionPlaybackCommand,
         revision: u64,
     ) {
+        use hex_engine::SessionPlaybackCommand as Cmd;
         let recording_destination = match command {
-            hex_engine::SessionPlaybackCommand::CancelPending { track } => {
-                self.cancel_queued_recording(track)
-            }
+            Cmd::CancelPending { track } => self.cancel_queued_recording(track),
             _ => false,
         };
         self.settings.playback.pending = None;
+        // A stopped count still belongs to the editor. A rolling count can
+        // already be reserved on the output without a clip to address.
+        let withdrawn = matches!(
+            command,
+            Cmd::StopAllClips { .. }
+                | Cmd::BackToArrangement { .. }
+                | Cmd::CancelPending { track: None }
+        ) && self
+            .active_recording_cell()
+            .is_some_and(|(track, _)| self.cancel_cell_start_on(track));
         let Some(audio) = self.audio.as_ref() else {
             self.error = Some("session playback requires an audio output".into());
             return;
         };
         // Stop and Cancel also address the take before its project edit is
         // published. Keep the route command for other clips in the same grid.
-        let take_action = audio.control.request_console_action(command) || recording_destination;
+        let take_action =
+            audio.control.request_console_action(command) || withdrawn || recording_destination;
         if self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.persistence.opening_project
@@ -443,9 +453,10 @@ impl EditorView {
         self.audio_pub.deferred_metadata_seek = None;
         self.cancel_section_launch_wait();
         self.invalidate_prepared_seek();
-        let starting_cell = !playing && self.starting_cell_transport();
+        let starting_capture =
+            !playing && (self.starting_cell_transport() || self.starting_arrangement_midi());
         let Some(ticket) = self.audio.as_mut().and_then(|audio| {
-            if starting_cell {
+            if starting_capture {
                 audio
                     .control
                     .start_console_from_source(frame, note_chase, fade, source)
@@ -459,7 +470,7 @@ impl EditorView {
             self.error = Some("playback unavailable · retry".into());
             return;
         };
-        if starting_cell {
+        if starting_capture {
             self.session_grid.cell_start = Some((source.output_identity, ticket));
         }
         let command = PlaybackCommand::PlayFromWithNoteChase {

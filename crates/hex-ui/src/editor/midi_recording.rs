@@ -194,6 +194,8 @@ mod preview;
 pub(super) use console_cell::{CellFeedback, CellRecording, PendingJoin};
 
 #[cfg(all(test, feature = "ui-test-support"))]
+mod arrangement_start_tests;
+#[cfg(all(test, feature = "ui-test-support"))]
 mod consecutive_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod console_cell_tests;

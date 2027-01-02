@@ -7,6 +7,20 @@ mod audio;
 mod window;
 pub use audio::AudioCycle;
 
+/// Quantize at or after this performance frame, even across a song loop.
+/// A rolling count-in can therefore be armed before the last click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub grid: Grid,
+    pub earliest: u64,
+}
+
+impl From<Grid> for Start {
+    fn from(grid: Grid) -> Self {
+        Self { grid, earliest: 0 }
+    }
+}
+
 /// One exact projection of a grid line. A new transport epoch invalidates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
