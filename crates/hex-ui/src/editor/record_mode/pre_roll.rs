@@ -82,6 +82,31 @@ impl EditorView {
             .is_some_and(|c| matches!(c.clock, Clock::Rolling(_)))
     }
 
+    pub(in crate::editor) fn counting_cell(&self) -> bool {
+        self.recording
+            .mode
+            .count_in
+            .is_some_and(|c| c.target == AfterCount::Cell)
+    }
+
+    pub(in crate::editor) fn console_recording_start(
+        &self,
+    ) -> hex_engine::session_playback::recording_clock::Start {
+        let earliest = match self.recording.mode.count_in {
+            Some(CountIn {
+                target: AfterCount::Cell,
+                clock: Clock::Rolling(start),
+                frames,
+                ..
+            }) => start.saturating_add(frames),
+            _ => 0,
+        };
+        hex_engine::session_playback::recording_clock::Start {
+            grid: self.session_grid.quantization,
+            earliest,
+        }
+    }
+
     pub(in crate::editor) fn count_before_play(&mut self, cursor: Option<u64>) -> bool {
         if !self.pre_roll_enabled()
             || !self.recording.mode.normal_record_enabled()
@@ -255,7 +280,7 @@ impl EditorView {
         let Some(elapsed) = self.elapsed_count_frames(count) else {
             self.cancel_pre_roll();
             if count.target == AfterCount::Cell {
-                self.cancel_cell_launch();
+                self.cancel_cell_recording();
             } else {
                 self.disarm_normal_record();
             }

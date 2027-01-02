@@ -210,7 +210,9 @@ impl EditorView {
         self.error = None;
         self.session_grid.cell_recording =
             Some(self.cell_step(cell, Step::Begin { playing: false }));
-        if !self.begin_count(crate::editor::record_mode::AfterCount::Cell) {
+        if !self.begin_count(crate::editor::record_mode::AfterCount::Cell)
+            || self.counting_on_transport()
+        {
             self.tick_cell_recording();
         }
     }
@@ -330,7 +332,7 @@ impl EditorView {
         self.cancel_scene_loops();
         let pending = self.session_grid.cell_recording.take();
         self.clear_unused_scene();
-        if pending.is_some() {
+        if pending.is_some() || self.counting_cell() {
             self.cancel_pre_roll();
         }
         if let Some(audio) = &self.audio {
@@ -347,7 +349,7 @@ impl EditorView {
         }
     }
 
-    fn cancel_cell_recording(&mut self) {
+    pub(in crate::editor) fn cancel_cell_recording(&mut self) {
         self.cancel_cell_launch();
         if self.midi_editor.recorder.preparing() {
             self.midi_editor.recorder.clear();
@@ -469,7 +471,9 @@ impl EditorView {
                     self.error = Some("select an audio output to record".into());
                     return true;
                 }
-                if self.count_remaining().is_some() {
+                // A rolling count can prepare while the transport advances.
+                // A stopped count still owns the preview clock exclusively.
+                if self.count_remaining().is_some() && !self.counting_on_transport() {
                     return false;
                 }
                 // A faulted output restarts through the play request below.
