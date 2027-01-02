@@ -107,8 +107,27 @@ live_worker rate=48000 calls=46875 wait_p50_ns=100 wait_p99_ns=300 wait_max_ns=7
         measured = check(log, hosted=True)
         self.assertEqual(measured[0]["wait_max_ns"], 3100000)
         for old, new in [
+            ("wait_max_ns=3100000", "wait_max_ns=10020000"),
             ("calls=21533", "calls=21532"), ("wait_max_ns=700", "wait_max_ns=100"),
             ("wait_ns=500", "wait_ns=3300000"), ("wait_p99_ns=300", ""), ("live_worker", "missing"), ("misses=0", "misses=1"),
+        ]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                check(log.replace(old, new, 1), hosted=True)
+
+    def test_continuous_delivery_needs_every_block_and_no_hidden_gaps(self):
+        log = """live_delivery rate=44100 frames=128 blocks=344 bridge=2 checked=343 late_starts=0 late_outputs=0 missing=0 concealed=0 max_ns=2500000
+live_delivery rate=48000 frames=64 blocks=750 bridge=2 checked=749 late_starts=0 late_outputs=0 missing=0 concealed=0 max_ns=1000000
+"""
+        check = load["delivery"]
+        self.assertEqual(len(check(log, hosted=True)), 2)
+        clean = log.replace("bridge=2", "bridge=0").replace("checked=343", "checked=344").replace("checked=749", "checked=750")
+        self.assertEqual(len(check(clean, hosted=False)), 2)
+        for old, new in [
+            ("missing=0", "missing=1"), ("late_starts=0", "late_starts=1"),
+            ("late_outputs=0", "late_outputs=1"), ("concealed=0", "concealed=1"),
+            ("checked=343", "checked=342"), ("max_ns=2500000", "max_ns=2902495"),
+            ("bridge=2", "bridge=3"), ("live_delivery", "incomplete"),
+            ("frames=64", "frames=128"), ("blocks=750", "blocks=749"),
         ]:
             with self.subTest(field=old), self.assertRaises(ValueError):
                 check(log.replace(old, new, 1), hosted=True)
@@ -125,7 +144,7 @@ live_worker rate=48000 calls=46875 wait_p50_ns=100 wait_p99_ns=300 wait_max_ns=7
         with self.assertRaisesRegex(ValueError, "first incomplete.*hosted incomplete"):
             load["exercise"](binaries, run)
         self.assertEqual(executed, ["first", "repeat", "rapid", "playback", "faults",
-                                    "hosted", "mixed_worker", "history", "editor",
+                                    "hosted", "mixed_worker", "paced_native", "paced_worker", "history", "editor",
                                     "prepared_native", "prepared_worker"])
 
     def test_read_ahead_stops_at_eof_or_the_desktop_limit(self):

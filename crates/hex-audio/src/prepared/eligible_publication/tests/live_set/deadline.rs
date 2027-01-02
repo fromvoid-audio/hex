@@ -113,6 +113,102 @@ pub(super) fn report(rate: u32, quantum: usize, changes: u64, mut blocks: Vec<Sa
     misses
 }
 
+// The compressed signal oracle can wait for a worker. This additional run
+// uses an absolute device cadence and never extends a block to let it catch up.
+pub(super) fn qualify_continuous(play: impl Fn(u32, usize, u64) -> usize) {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    qos_threads::set_current_thread(qos_threads::Qos::High).unwrap();
+    let missed = play(44_100, 128, 16) + play(48_000, 64, 16);
+    assert_eq!(missed, 0, "continuous output delivery failed");
+}
+
+pub(super) struct Consumer {
+    period: std::time::Duration,
+    rate: u32,
+    frames: usize,
+    origin: Option<Instant>,
+    target: Option<Instant>,
+    blocks: usize,
+    late_starts: usize,
+    late_outputs: usize,
+    peak: u128,
+    checked: usize,
+    missing: usize,
+    pub(super) concealed: usize,
+}
+
+impl Consumer {
+    pub(super) fn new(rate: u32, frames: usize) -> Self {
+        Self {
+            rate,
+            frames,
+            period: std::time::Duration::from_nanos(
+                frames as u64 * 1_000_000_000 / u64::from(rate),
+            ),
+            origin: None,
+            target: None,
+            blocks: 0,
+            late_starts: 0,
+            late_outputs: 0,
+            peak: 0,
+            checked: 0,
+            missing: 0,
+            concealed: 0,
+        }
+    }
+
+    pub(super) fn next(&mut self) {
+        use std::time::Duration;
+        let origin = *self.origin.get_or_insert_with(Instant::now);
+        let target = origin
+            + Duration::from_nanos(
+                (self.blocks * self.frames) as u64 * 1_000_000_000 / u64::from(self.rate),
+            );
+        if let Some(wait) = target
+            .saturating_duration_since(Instant::now())
+            .checked_sub(Duration::from_micros(150))
+        {
+            std::thread::sleep(wait);
+        }
+        while Instant::now() < target {
+            std::hint::spin_loop();
+        }
+        self.target = Some(target);
+    }
+
+    pub(super) fn observe(&mut self, ready: bool) {
+        self.checked += 1;
+        self.missing += usize::from(!ready);
+    }
+
+    pub(super) fn delivered(&mut self, began: Instant) {
+        let target = self.target.take().unwrap();
+        let elapsed = target.elapsed();
+        self.peak = self.peak.max(elapsed.as_nanos());
+        self.late_starts += usize::from(began.duration_since(target) >= self.period);
+        self.late_outputs += usize::from(elapsed > self.period);
+        self.blocks += 1;
+    }
+
+    pub(super) fn report(self, bridge: usize) -> usize {
+        assert_eq!(self.blocks, self.rate as usize / self.frames);
+        assert_eq!(self.checked, self.blocks - bridge.saturating_sub(1));
+        eprintln!(
+            "live_delivery rate={} frames={} blocks={} bridge={bridge} checked={} late_starts={} late_outputs={} missing={} concealed={} max_ns={}",
+            self.rate,
+            self.frames,
+            self.blocks,
+            self.checked,
+            self.late_starts,
+            self.late_outputs,
+            self.missing,
+            self.concealed,
+            self.peak
+        );
+        self.late_starts + self.late_outputs + self.missing + self.concealed
+    }
+}
+
 #[test]
 fn every_late_block_counts_including_tied_peaks() {
     let budget = 64 * 1_000_000_000u128 / 48_000;
