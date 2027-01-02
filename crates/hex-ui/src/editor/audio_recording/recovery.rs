@@ -150,8 +150,7 @@ impl EditorView {
                         match result {
                             Ok(path) => {
                                 recovery.queue.pop_front();
-                                view.status =
-                                    format!("saved incomplete take · {}", path.display()).into();
+                                view.status = format!("saved incomplete take · {}", path.display());
                             }
                             Err(error) => {
                                 view.error = Some(
