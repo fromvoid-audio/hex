@@ -243,7 +243,7 @@ impl EditorView {
             self.commit_midi_take();
             return true;
         }
-        let previous_count = self.midi_editor.recorder.console_onsets;
+        let previous_count = self.midi_editor.recorder.recorded_onsets;
         let mut changed = switched;
         // The callback's bounded ring is drained on control, without taking any
         // project/audio owner into GPUI. Terminal has independent queue capacity.
@@ -339,13 +339,8 @@ impl EditorView {
                         } else if matches!(
                             note.event,
                             hex_engine::midi_capture::MidiCaptureEvent::On { .. }
-                        ) && recorder.target.is_some_and(|target| {
-                            !matches!(
-                                target.capture.route,
-                                hex_engine::midi_capture::MidiCaptureRoute::Arrangement
-                            )
-                        }) {
-                            recorder.console_onsets += 1;
+                        ) {
+                            recorder.recorded_onsets += 1;
                         }
                     }
                 }
@@ -430,10 +425,9 @@ impl EditorView {
         if changed {
             let recorder = &mut self.midi_editor.recorder;
             recorder.update_overview();
-            let remaining =
-                hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(recorder.console_onsets);
+            let remaining = recorder.remaining_take_notes(self.mode == EditorMode::Arrangement);
             if recorder.mode == Mode::Capturing
-                && previous_count != recorder.console_onsets
+                && previous_count != recorder.recorded_onsets
                 && remaining <= 512
             {
                 self.status =

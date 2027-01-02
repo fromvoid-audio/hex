@@ -117,6 +117,8 @@ impl Health {
 
 #[derive(Default)]
 struct Readings {
+    arrangement: bool,
+    capturing: bool,
     counters: Counters,
     rate: u32,
     audio: usize,
@@ -140,7 +142,13 @@ struct Readings {
 
 impl EditorView {
     fn console_readings(&mut self) -> (Readings, Option<Probe>) {
-        let mut r = Readings::default();
+        let mut r = Readings {
+            arrangement: self.mode == EditorMode::Arrangement
+                && self.active_recording_cell().is_none(),
+            capturing: self.recording.audio.capture_active_on_audio()
+                || self.midi_editor.recorder.capture_active_on_audio(),
+            ..Default::default()
+        };
         if let Some(state) = self.state.as_ref() {
             let project = &state.project;
             r.rate = project.sample_rate();
@@ -151,6 +159,9 @@ impl EditorView {
                 .filter_map(|id| project.track(id))
             {
                 if let Some(device) = track.instrument() {
+                    if r.arrangement && !self.midi_record_enabled() {
+                        continue;
+                    }
                     r.midi += 1;
                     r.unavailable_instrument |= device.bypassed();
                 } else if !track.is_group() {
@@ -173,7 +184,7 @@ impl EditorView {
                 document: state.document_path.clone(),
                 rate: r.rate,
                 physical: r.physical,
-                scene: r.audio + r.midi >= 2,
+                scene: !r.arrangement && r.audio + r.midi >= 2,
                 input: self.recording.audio.selected_input_id(),
             });
         if let Some((key, available, _)) = &self.recording.health.storage
@@ -184,7 +195,10 @@ impl EditorView {
         r.controller_missing = self.recording.controller_input.missing_record_input()
             && !self.recording.computer_keyboard.enabled;
         r.scene_monitor_failed = self.scene_monitor_failed();
-        r.notes_left = self.midi_editor.recorder.remaining_console_notes();
+        r.notes_left = self
+            .midi_editor
+            .recorder
+            .remaining_take_notes(r.arrangement);
         if let Some(audio) = self.audio.as_mut() {
             r.counters.output = audio.control.output_identity();
             r.room = audio.control.console_capacity();
@@ -231,8 +245,10 @@ impl EditorView {
     }
 
     pub(super) fn tick_console_health(&mut self, cx: &mut Context<Self>) -> bool {
-        let recording = self.active_recording_cell().is_some();
-        if self.mode != EditorMode::Session
+        let recording = self.recording.audio.capture_active_on_audio()
+            || self.midi_editor.recorder.capture_active_on_audio()
+            || self.active_recording_cell().is_some();
+        if !matches!(self.mode, EditorMode::Session | EditorMode::Arrangement)
             || !(recording
                 || self
                     .recording
@@ -281,8 +297,7 @@ impl EditorView {
                 let _ = this.update(cx, |view, cx| {
                     let health = &mut view.recording.health;
                     health.pending = false;
-                    if view.project_generation == key.generation && view.mode == EditorMode::Session
-                    {
+                    if view.project_generation == key.generation {
                         health.storage = Some((key, available, Instant::now()));
                         health.sampled = None;
                         if view.tick_console_health(cx) {
@@ -318,6 +333,9 @@ impl EditorView {
 
 impl Readings {
     fn required(&self) -> Option<u64> {
+        if self.arrangement {
+            return None;
+        }
         console_file_bytes(self.rate)?.checked_mul(self.audio as u64)
     }
 
@@ -381,6 +399,48 @@ impl Readings {
                 "check monitor",
                 "check the selected input and restart monitoring",
             ));
+        }
+        if self.arrangement {
+            if self.audio > 1 || self.midi > 1 {
+                return Some(("check armed tracks", super::record_mode::ARRANGEMENT_INPUTS));
+            }
+            if self.midi > 0
+                && (self.notes_left <= 512
+                    || self
+                        .inbox
+                        .is_some_and(|q| q.pending >= q.capacity.saturating_mul(3) / 4))
+            {
+                return Some((
+                    "midi nearly full",
+                    "finish this take before the note buffer fills",
+                ));
+            }
+            if c.refused != old.refused && c.refused.is_some() {
+                return Some(("command refused", "check playback and retry recording"));
+            }
+            if self.capturing || self.audio == 0 {
+                return None;
+            }
+            let Some(space) = self.space else {
+                return Some((
+                    "checking input",
+                    "checking recording storage and the selected audio input",
+                ));
+            };
+            if self.physical > 0 && !space.input_ready {
+                return Some((
+                    "check input",
+                    "select an available input at the project rate",
+                ));
+            }
+            return match self.wav_seconds() {
+                None => Some(("check folder", "select an available recording folder")),
+                Some(..60) => Some((
+                    "low space",
+                    "less than a minute of stereo recording space remains",
+                )),
+                _ => None,
+            };
         }
         let Some(room) = self.room else {
             return Some(("no recorder", "connect an output with recording available"));
@@ -468,6 +528,14 @@ impl Readings {
         None
     }
 
+    fn wav_seconds(&self) -> Option<u64> {
+        if !self.arrangement || self.audio == 0 {
+            return None;
+        }
+        hex_audio::sample_recording::arrangement_file_frames(self.space?.free?)
+            .checked_div(u64::from(self.rate))
+    }
+
     fn badge(&self, previous: Option<Counters>) -> Badge {
         let c = self.counters;
         let overload = c
@@ -483,7 +551,7 @@ impl Readings {
                 xruns: c.xruns,
             });
         let problem = self.problem(previous);
-        let room = self.room;
+        let room = self.room.filter(|_| !self.arrangement);
         let seconds = room
             .and_then(|r| r.remaining_audio_frames)
             .and_then(|frames| frames.checked_div(self.rate.into()));
@@ -496,10 +564,27 @@ impl Readings {
             }
         } else if overload.is_some() {
             "output overload".to_owned()
+        } else if self.arrangement {
+            if self.capturing && self.midi > 0 {
+                format!("{} notes left", self.notes_left)
+            } else if self.capturing {
+                "recording audio".to_owned()
+            } else if let Some(seconds) = self.wav_seconds() {
+                format!("wav up to {} min", seconds / 60)
+            } else if self.midi > 0 {
+                format!("{} notes available", self.notes_left)
+            } else {
+                "midi record off".to_owned()
+            }
         } else if let Some(seconds) = seconds {
             format!("{seconds}s left")
         } else if self.midi > 0 && room.is_some_and(|r| r.current.is_some()) {
             format!("{} notes left", self.notes_left)
+        } else if self.audio > 0 && room.is_some_and(|r| r.current.is_none()) {
+            format!(
+                "{}s per take · {loops} loops free",
+                hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+            )
         } else {
             format!("{loops} loops free")
         };
@@ -509,7 +594,31 @@ impl Readings {
         if overload.is_some() {
             detail.push_str("reduce processing or increase the audio buffer · ");
         }
-        let _ = write!(detail, "{loops} free loops");
+        if self.arrangement {
+            detail.push_str("arrangement · one audio and one midi track");
+            if !self.capturing
+                && let Some(seconds) = self.wav_seconds()
+            {
+                let _ = write!(
+                    detail,
+                    " · up to {} min per stereo file at {} Hz with current free space",
+                    seconds / 60,
+                    self.rate
+                );
+            }
+        } else {
+            let _ = write!(
+                detail,
+                "{loops} free loops · one instrument, one print and up to four input pairs"
+            );
+            if self.audio > 0 {
+                let _ = write!(
+                    detail,
+                    " · {}s per audio take",
+                    hex_audio::sample_recording::AUDIO_LOOP_SECONDS
+                );
+            }
+        }
         if let Some(room) = room {
             if room.multi_track {
                 detail.push_str(" · finish the scene before switching cells");
@@ -517,7 +626,7 @@ impl Readings {
                 let _ = write!(detail, " · {} more cells", room.free_cells);
             }
         }
-        if self.physical > 0 && self.audio + self.midi >= 2 {
+        if !self.arrangement && self.physical > 0 && self.audio + self.midi >= 2 {
             let _ = write!(
                 detail,
                 " · scene inputs 1–{} in track order",
@@ -557,7 +666,12 @@ impl Readings {
         let c = self.counters;
         let _ = write!(
             text,
-            "console output={:?} armed_audio={} armed_midi={} physical={} input_ready={:?} midi_missing={} unavailable_device={} monitor={:?} output_fault={} stale_route={} clock_unavailable={} deadline_misses={} xruns={} stream_starved={} command_refused={:?}",
+            "{} output={:?} armed_audio={} armed_midi={} physical={} input_ready={:?} midi_missing={} unavailable_device={} monitor={:?} output_fault={} stale_route={} clock_unavailable={} deadline_misses={} xruns={} stream_starved={} command_refused={:?}",
+            if self.arrangement {
+                "arrangement"
+            } else {
+                "console"
+            },
             c.output,
             self.audio,
             self.midi,
@@ -603,7 +717,14 @@ impl Readings {
                 q.pending, q.peak, q.capacity, self.notes_left
             );
         }
-        if let Some(room) = self.room {
+        if self.arrangement {
+            let _ = write!(
+                text,
+                " max_wav_seconds={:?} capturing={}",
+                self.wav_seconds().filter(|_| !self.capturing),
+                self.capturing
+            );
+        } else if let Some(room) = self.room {
             let writer = room.writer;
             let _ = write!(
                 text,
@@ -631,6 +752,51 @@ impl Readings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn armed_keys_show_the_right_note_budget_in_both_editors(cx: &mut gpui::TestAppContext) {
+        use gpui::VisualTestContext;
+        let keys = hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::test_instrument_state().unwrap(),
+        };
+        let f = crate::editor::worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![hex_project::Command::from(keys)],
+            false,
+            true,
+        );
+        let mut visual = VisualTestContext::from_window(f.handle, cx);
+        f.editor.update(&mut visual, |view, _| {
+            view.mode = EditorMode::Arrangement;
+            view.recording.mode.set_midi_record(true);
+            let id = view.state.as_ref().unwrap().project.tracks()[0].id();
+            view.toggle_track_arm(id, view.project_generation, false);
+        });
+        for (mode, budget) in [
+            (EditorMode::Arrangement, "65535 notes"),
+            (EditorMode::Session, "16384 notes"),
+        ] {
+            f.editor.update(&mut visual, |view, cx| {
+                view.mode = mode;
+                view.recording.health.sampled = None;
+                view.tick_console_health(cx);
+                let badge = view
+                    .recording
+                    .health
+                    .badge
+                    .as_ref()
+                    .expect("armed recording budget");
+                assert!(badge.detail.contains(budget), "{}", badge.detail);
+                cx.notify();
+            });
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("console-recording-headroom").is_some());
+        }
+    }
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
@@ -800,6 +966,46 @@ mod tests {
         assert!(health.observe(&r).warning);
         r.counters.output = Some(2);
         assert!(!health.observe(&r).warning);
+    }
+
+    #[test]
+    fn console_shows_the_loop_limit_before_reserving_audio() {
+        let mut r = ready();
+        r.audio = 1;
+        r.midi = 1;
+        r.space = Some(Availability {
+            free: r.required(),
+            input_ready: true,
+        });
+        let badge = r.badge(None);
+        assert!(badge.label.contains("60s"), "{}", badge.label);
+        assert!(badge.detail.contains("16384 notes"), "{}", badge.detail);
+    }
+
+    #[test]
+    fn linear_budget_follows_disk_and_armed_sources_independently_of_the_loop_bank() {
+        let mut r = ready();
+        r.arrangement = true;
+        r.room.as_mut().unwrap().free_loops = 0;
+        r.audio = 1;
+        r.midi = 1;
+        r.notes_left = hex_engine::midi_capture::MAX_ARRANGEMENT_NOTES as u64;
+        r.space = Some(Availability {
+            free: Some(44 + 160 + 48000 * 8 * 90 * 60),
+            input_ready: true,
+        });
+        let badge = r.badge(None);
+        assert_eq!(badge.label, "wav up to 90 min");
+        assert!(badge.detail.contains("65535 notes left"));
+        assert!(!badge.detail.contains("loops"));
+        r.audio += 1;
+        assert_eq!(r.badge(None).label, "check armed tracks");
+        r.audio -= 1;
+        r.space.as_mut().unwrap().free = Some(1024);
+        assert_eq!(r.badge(None).label, "low space");
+        r.capturing = true;
+        r.notes_left = 512;
+        assert_eq!(r.badge(None).label, "midi nearly full");
     }
 
     #[test]

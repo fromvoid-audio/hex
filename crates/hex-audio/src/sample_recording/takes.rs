@@ -22,7 +22,16 @@ pub use scene::spawn_scene_writer;
 pub(crate) const HEADER: u64 = 44;
 pub(crate) const FRAME_BYTES: u64 = 8;
 fn file_bytes(frames: u64) -> Option<u64> {
-    frames.checked_mul(FRAME_BYTES)?.checked_add(HEADER)
+    frames
+        .checked_mul(FRAME_BYTES)?
+        .checked_add(HEADER + recovery::RECEIPT_BYTES)
+}
+
+/// Upper bound for one stereo Arrangement WAV with its recovery receipt.
+/// Disk space can change, and an interrupted device can shorten the take.
+pub fn arrangement_file_frames(available: u64) -> u64 {
+    let audio_bytes = available.saturating_sub(HEADER + recovery::RECEIPT_BYTES);
+    (audio_bytes / FRAME_BYTES).min(MAX_FRAMES)
 }
 
 /// Space reserved by admission for one open-ended stereo recording.
@@ -762,6 +771,16 @@ mod tests {
     }
 
     #[test]
+    fn arrangement_capacity_counts_stereo_frames_and_recovery_metadata() {
+        for frames in [1, 48_000 * 90 * 60, MAX_FRAMES] {
+            let bytes = 44 + 160 + frames * 8;
+            assert_eq!(arrangement_file_frames(bytes - 1), frames - 1);
+            assert_eq!(arrangement_file_frames(bytes), frames);
+        }
+        assert_eq!(arrangement_file_frames(0), 0);
+        assert_eq!(arrangement_file_frames(u64::MAX), MAX_FRAMES);
+    }
+    #[test]
     fn console_storage_admission_checks_every_wav_before_accepting_input() {
         let path = crate::test_temp::unique_path("hex-missing-take-root");
         for (physical, files) in [(true, 1_u64), (false, 1), (false, 2)] {
@@ -783,7 +802,7 @@ mod tests {
             control
                 .arm_console(1, 1, 2, 3, None, Some(&mut reader))
                 .unwrap();
-            let bytes = (44 + (60 * 8_000 + 256) * 8) * files;
+            let bytes = (44 + 160 + (60 * 8_000 + 256) * 8) * files;
             assert_eq!(console_file_bytes(8_000).unwrap() * files, bytes);
             assert_eq!(console_file_bytes(0), None);
             assert_eq!(console_file_bytes(u32::MAX), None);

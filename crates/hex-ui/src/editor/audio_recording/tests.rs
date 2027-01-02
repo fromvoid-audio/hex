@@ -185,7 +185,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
             view.error
                 .as_ref()
                 .unwrap()
-                .contains("ordinary resident arrangement track")
+                .contains("reopen the project in resident mode to record")
         );
     });
 }

@@ -679,21 +679,28 @@ fn assert_retained_input(playback_ns: u32, skipped: u64, retained: u64, prepared
     let deadline = Instant::now() + Duration::from_millis(700);
     let mut offset = 0;
     let mut input_started = prepared;
+    let low = if retained == 0 { 0.5 } else { 0.25 };
+    let mut first_confirmed = false;
     let display = loop {
-        callback.begin(64);
-        if let Some((layout, stage)) = callback.observation() {
-            stage.observe(layout, ProjectSignal::Master, 0, &[[0.1, 0.1]; 64]);
-            stage.observe_timing(0, u64::from(offset), 64, &map);
-            callback.set_output_clock(Some(OutputClock {
-                playback: StreamInstant::new(50, playback_ns),
-                offset_frames: offset,
-                graph_latency_frames: Some(0),
-                origin: sample_recording::OutputClockOrigin::for_backend(
-                    cpal::default_host().id().name(),
-                ),
-            }));
-            callback.finish(true);
-            offset += 64;
+        // Only publish the second output window after observing the first.
+        // A 64-frame preview can be complete for the available output clock
+        // while 16 more written input frames still await their timeline.
+        if offset == 0 || (first_confirmed && offset == 64) {
+            callback.begin(64);
+            if let Some((layout, stage)) = callback.observation() {
+                stage.observe(layout, ProjectSignal::Master, 0, &[[0.1, 0.1]; 64]);
+                stage.observe_timing(0, u64::from(offset), 64, &map);
+                callback.set_output_clock(Some(OutputClock {
+                    playback: StreamInstant::new(50, playback_ns),
+                    offset_frames: offset,
+                    graph_latency_frames: Some(0),
+                    origin: sample_recording::OutputClockOrigin::for_backend(
+                        cpal::default_host().id().name(),
+                    ),
+                }));
+                callback.finish(true);
+                offset += 64;
+            }
         }
         if started.try_recv().is_ok() {
             input_started = true;
@@ -702,13 +709,20 @@ fn assert_retained_input(playback_ns: u32, skipped: u64, retained: u64, prepared
             && job.input_capturing_on_control()
             && let Some(display) = job.waveform().filter(|wave| wave.frames() >= 64)
         {
-            break display;
+            if !first_confirmed {
+                assert_eq!(display.frames(), 64);
+                assert_eq!(display.timeline_start(), Some(0));
+                assert_eq!(display.extrema(0..64), Some([low, 0.5]));
+                first_confirmed = true;
+            }
+            if display.frames() >= 64 + retained {
+                break display;
+            }
         }
         assert!(Instant::now() < deadline);
         thread::sleep(POLL);
     };
     assert_eq!(display.frames(), 64 + retained);
-    let low = if retained == 0 { 0.5 } else { 0.25 };
     assert_eq!(display.extrema(0..retained + 64), Some([low, 0.5]));
     // Keep the same timestamp origin while the coordinator finishes.
     assert!(

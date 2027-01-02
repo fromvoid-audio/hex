@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 const MAGIC: &[u8; 8] = b"HEXTAKE1";
 const SIZE: usize = 80;
+pub(super) const RECEIPT_BYTES: u64 = (SIZE * 2) as u64;
 const UNKNOWN: u64 = u64::MAX;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
