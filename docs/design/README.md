@@ -4,6 +4,7 @@ Use the [Hex UI style guide](ui-style-guide.md) for shared visual and interactio
 
 These subsystem briefs inherit the [Hex project overview](../../README.md) and shared Codex product design philosophy. They describe agreed user workflows and design direction; source comments own implementation contracts.
 
+- [MIDI clip generators](midi-generators-brief.md)
 - [Vector instrument](vector-brief.md)
 - [Shared device host](device-host-brief.md)
 - [Editable Frame studies](../../design/frame/README.md)

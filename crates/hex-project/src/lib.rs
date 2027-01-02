@@ -260,6 +260,7 @@ pub use gain_touch::{
     MAX_GAIN_TOUCH_SPANS_PER_TRACK, MAX_GAIN_TOUCH_STEPS_PER_SPAN, validate_gain_lane_parts,
 };
 pub use group_output_mute::{GroupOutputMuteRange, MAX_GROUP_OUTPUT_MUTE_RANGES};
+pub mod generator;
 mod midi;
 mod midi_batch;
 mod midi_note_overwrite;
