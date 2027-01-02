@@ -20,7 +20,16 @@ fn play_on_record_keeps_the_first_key(cx: &mut TestAppContext) {
     record_keys(cx, false, false, 1024);
 }
 
+#[gpui::test]
+fn default_grid_snaps_the_committed_note_and_preserves_its_length(cx: &mut TestAppContext) {
+    capture(cx, false, false, 1024, true);
+}
+
 fn record_keys(cx: &mut TestAppContext, rolling: bool, count: bool, step: u64) {
+    capture(cx, rolling, count, step, false);
+}
+
+fn capture(cx: &mut TestAppContext, rolling: bool, count: bool, step: u64, default_grid: bool) {
     let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
         cx,
         vec![Command::from(
@@ -37,6 +46,10 @@ fn record_keys(cx: &mut TestAppContext, rolling: bool, count: bool, step: u64) {
     let editor = fixture.editor.clone();
     editor.update(cx, |v, cx| {
         v.mode = EditorMode::Arrangement;
+        // Compare both edges against the input clock without snapping on commit.
+        if !default_grid {
+            v.set_input_quantization(hex_project::InputQuantization::Off);
+        }
         v.settings.playback.preferences.start_playback_on_record = true;
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
         v.toggle_track_arm(track, v.project_generation, false);
@@ -232,6 +245,11 @@ fn record_keys(cx: &mut TestAppContext, rolling: bool, count: bool, step: u64) {
                 (note.pitch(), frame(at), frame(at + note.duration().raw()))
             })
             .collect::<Vec<_>>();
-        assert_eq!(saved, notes);
+        if default_grid {
+            // At 120 BPM the active sixteenth-note grid is 6,000 frames.
+            assert_eq!(saved, [(60, onset, release), (67, 12_000, 16_096)]);
+        } else {
+            assert_eq!(saved, notes);
+        }
     });
 }
