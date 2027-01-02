@@ -25,7 +25,9 @@ pub use pairs::{
     MAX_INPUT_PAIRS, PairCapture, PreparedSceneInput, SceneInput, SceneInputSetup,
     check_scene_input, spawn_scene_input_setup,
 };
+mod input_timings;
 mod setup;
+pub use input_timings::InputTimings;
 mod take;
 mod take_alignment;
 #[cfg(test)]
