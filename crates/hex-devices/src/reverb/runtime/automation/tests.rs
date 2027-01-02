@@ -974,3 +974,46 @@ fn clock_free_tail_does_not_resurrect_removed_automation() {
         }
     }
 }
+
+#[test]
+fn empty_delivery_after_an_override_resumes_static_controls_and_preserves_history() {
+    struct Absent;
+    impl NativeParameterAutomation for Absent {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[p::DECAY]
+        }
+        fn value_at(&self, _: ParameterId, _: usize) -> Option<ParameterValue> {
+            None
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            out: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            out.fill(None);
+            Ok(true)
+        }
+    }
+    for rate in [44_100, 96_000] {
+        let prepared = automated_prepared(rate, enabled_settings()).unwrap();
+        let mut active = prepared.runtime().unwrap();
+        let mut reference = prepared.runtime().unwrap();
+        let control = Values {
+            ids: vec![p::DECAY],
+            values: vec![Some(ParameterValue::Float(2.0))],
+        };
+        for index in 0..96 {
+            let mut actual = signal(128);
+            let mut expected = actual.clone();
+            if index % 47 == 0 {
+                run_auto(&mut active, &mut actual, &control).unwrap();
+                run_auto(&mut reference, &mut expected, &control).unwrap();
+            } else {
+                run_auto(&mut active, &mut actual, &Absent).unwrap();
+                run_block(&mut reference, &mut expected);
+                assert!(!active.primary.automation_dirty);
+            }
+            assert_eq!(actual, expected);
+        }
+    }
+}
