@@ -170,7 +170,10 @@ impl Reader {
     /// Worker only. Check the full stereo loop reserve before admitting
     /// packets. Free space can still change while writing the take.
     pub(crate) fn prepare_recording_root(&self, root: PathBuf) -> Result<PathBuf, String> {
-        self.recording_root(root, hex_stream::recording_space)
+        let root = self.recording_root(root, hex_stream::recording_space)?;
+        self.reserve_console_audio()
+            .map_err(|error| error.to_string())?;
+        Ok(root)
     }
 
     fn recording_root(

@@ -92,7 +92,7 @@ impl Take {
 impl Control {
     /// The caller reserves one output reader first. Its optional print is
     /// followed by zero or more stereo input pairs in device request order.
-    /// No source is published until the complete set has been allocated.
+    /// Reserve all destinations together. The writer prepares all PCM before admission.
     pub(crate) fn prepare_scene(
         &mut self,
         scene: u64,
@@ -161,7 +161,7 @@ impl Control {
         if tracks.len() > self.console.free_slots() {
             return Err(Invalid("wait for a clip save before recording this scene"));
         }
-        let mut leader = Take::new(
+        let mut leader = Take::pending(
             self.rate,
             tracks[0],
             scene,
@@ -179,7 +179,7 @@ impl Control {
         }
         let mut others = Vec::with_capacity(tracks.len() - 1);
         for &track in &tracks[1..] {
-            let mut audio = Take::new(self.rate, track, scene, generation, epoch, None)?;
+            let mut audio = Take::pending(self.rate, track, scene, generation, epoch, None)?;
             audio.admission.grid = Some(start.grid);
             audio.admission.earliest = start.earliest;
             if print == Some(track) {
@@ -284,6 +284,108 @@ mod tests {
             output_identity: 4,
         }
     }
+    #[cfg(feature = "allocation-probe")]
+    #[test]
+    fn editor_trigger_reserves_one_or_five_audio_lanes_without_initializing_pcm() {
+        let mut largest = 0;
+        for lanes in [1, 5, 1, 5] {
+            let (mut control, _callback) = crate::sample_recording::channel(48_000);
+            let mut reader = control.start_bound(source()).unwrap();
+            let start = std::time::Instant::now();
+            let editor = allocation_counter::measure(|| {
+                if lanes == 1 {
+                    control
+                        .prepare_console(punch::Request {
+                            track: 1,
+                            scene: 4,
+                            generation: 1,
+                            epoch: 8,
+                            grid: LaunchQuantization::Quarter,
+                            input: punch::Input::Audio(&mut reader),
+                        })
+                        .unwrap();
+                } else {
+                    reader.input_gains = Box::new([1.0]);
+                    reader.sources = Box::new([crate::sample_recording::Source::Track(1)]);
+                    let cells = control
+                        .prepare_scene(
+                            4,
+                            LaunchQuantization::Quarter,
+                            8,
+                            None,
+                            &mut reader,
+                            &[2, 3, 4, 5],
+                        )
+                        .unwrap();
+                    assert_eq!(cells.len(), lanes);
+                }
+            });
+            let trigger = start.elapsed();
+            let writer = std::thread::scope(|s| {
+                s.spawn(move || allocation_counter::measure(|| assert!(reader.ready())))
+                    .join()
+                    .unwrap()
+            });
+            eprintln!(
+                "{lanes} lanes · control {trigger:?} {} bytes · ready {:?} {} writer bytes",
+                editor.bytes_total,
+                start.elapsed(),
+                writer.bytes_total
+            );
+            largest = largest.max(editor.bytes_total);
+            assert!(
+                writer.bytes_total + editor.bytes_total
+                    >= (lanes * audio_frames(48_000).unwrap() * 8) as u64
+            );
+        }
+        assert!(largest < 256 * 1024, "editor allocated {largest} bytes");
+    }
+    #[test]
+    fn interrupted_reservation_never_admits_a_partial_scene() {
+        for rate in [44_100, 48_000] {
+            let (mut control, mut callback) = crate::sample_recording::channel(rate);
+            let mut reader = control.start_bound(source()).unwrap();
+            control
+                .prepare_scene(
+                    4,
+                    LaunchQuantization::Immediate,
+                    8,
+                    None,
+                    &mut reader,
+                    &[2, 3],
+                )
+                .unwrap();
+            assert!(
+                reader
+                    .scene_inputs
+                    .iter()
+                    .all(|t| t.samples.get().is_none())
+            );
+            let first = &reader.scene_inputs[0];
+            assert!(!first.write(0, &[[0.75; 2]]));
+            first.reserve_samples().unwrap();
+            assert_eq!(
+                first.samples.get().unwrap().len(),
+                audio_frames(rate).unwrap()
+            );
+            assert_eq!(first.available(), 0);
+            callback.begin(64);
+            assert!(callback.selection().is_none());
+            assert_eq!(control.console_punch(), None);
+            reader.abort_scene();
+            assert!(!reader.ready());
+            assert!(reader.scene_inputs[1].samples.get().is_none());
+            assert!(reader.scene_inputs.iter().all(|t| t.available() == 0));
+            callback.begin(64);
+            assert!(callback.selection().is_none());
+            assert!(
+                control
+                    .queue_console(LaunchQuantization::Immediate)
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn wait_for_every_input_and_preserve_the_clock_when_a_pair_is_late() {
         let (mut control, mut callback) = crate::sample_recording::channel(8_000);
