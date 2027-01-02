@@ -370,7 +370,14 @@ impl EditorView {
             && !self.starting_cell_transport()
             && !self.cell_take_prepares()
         {
-            self.release_cell_start();
+            let waiting_for_play = self.starting_arrangement_midi()
+                && self
+                    .audio_status()
+                    .is_some_and(|s| !s.playing.load(Acquire))
+                && self.desired_playing(false);
+            if !waiting_for_play {
+                self.release_cell_start();
+            }
         }
         if self.session_grid.cell_recording.is_none()
             && let Some((track, scene)) = self.recording.audio.cell().or_else(|| {
