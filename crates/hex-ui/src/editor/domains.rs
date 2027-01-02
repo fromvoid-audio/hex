@@ -38,6 +38,8 @@ pub(super) struct PianoTools {
 
 /// Piano roll and MIDI clip editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct MidiEditorState {
+    pub(super) generator_window: Option<(u64, ClipId, gpui::AnyWindowHandle)>,
+    pub(super) ghosts: super::midi_canvas::generators::Ghosts,
     pub(super) before_steps: Option<PianoTools>,
     pub(in crate::editor) selection: midi_selection::MidiSelection,
     pub(in crate::editor) copied_notes: Vec<hex_project::MidiNote>,
@@ -100,6 +102,8 @@ impl MidiEditorState {
             origin_history: midi_origin_view::State::default(),
             creation: None,
             stroke: None,
+            generator_window: None,
+            ghosts: Default::default(),
             before_steps: None,
             draw_mode: false,
             draw_pitch_locked: true,

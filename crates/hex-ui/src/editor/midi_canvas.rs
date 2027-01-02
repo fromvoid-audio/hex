@@ -37,6 +37,7 @@ const NOTE_GRID_BORDER: f32 = 1.0;
 pub(super) const NOTE_ROW_INSET: f32 = 0.5;
 const NOTE_CORNER_RADIUS: f32 = 5.0;
 
+pub(super) mod generators;
 mod gestures;
 mod keys_bar;
 pub(super) use keys_bar::{DrumKeys, Fold};

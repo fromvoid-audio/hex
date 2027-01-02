@@ -32,7 +32,12 @@ impl EditorView {
         }
     }
 
-    pub(super) fn refresh_fold(&mut self, revision: u64, source: &hex_project::MidiSource) {
+    pub(super) fn refresh_fold(
+        &mut self,
+        revision: u64,
+        source: &hex_project::MidiSource,
+        ghosts: &[hex_project::MidiNoteInsert],
+    ) {
         let editor = &mut self.midi_editor;
         let Some(fold) = &mut editor.fold else { return };
         let pitches = if let Some((previous, pitches)) = fold.rows
@@ -45,13 +50,15 @@ impl EditorView {
                     .iter()
                     .flatten()
                     .fold(0, |mask, pad| mask | (1u128 << pad.receive_note))
-            } else if source.notes().is_empty() {
+            } else if source.notes().is_empty() && ghosts.is_empty() {
                 u128::MAX
             } else {
                 source
                     .notes()
                     .iter()
-                    .fold(0, |mask, note| mask | (1u128 << note.pitch()))
+                    .map(|n| n.pitch())
+                    .chain(ghosts.iter().map(|n| n.pitch))
+                    .fold(0, |mask, pitch| mask | (1u128 << pitch))
             };
             fold.rows = Some((revision, pitches));
             pitches

@@ -258,6 +258,13 @@ impl EditorView {
                     cx.notify();
                 }),
             ))
+            .child(self.midi_button_with_id(
+                mode(self.midi_clip().is_some_and(|source| source.generator().is_some())),
+                "midi-generators",
+                "generate",
+                "open midi generators",
+                cx.listener(move |v, _, window, cx| v.open_generators(clip_id, window, cx)),
+            ))
             .child(self.midi_button(mode(self.midi_editor.fold.is_some()), "fold", "fold notes",
                 cx.listener(|v, _, window, cx| {
                     v.toggle_fold();
