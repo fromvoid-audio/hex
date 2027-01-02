@@ -281,6 +281,7 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
     assert_eq!(first.origin.y, second.origin.y);
     drag(&mut visual, gpui::FileDropEvent::Exited);
     assert!(visual.debug_bounds("finder-clip-0").is_none());
+    assert!(visual.debug_bounds("external-waveform-0").is_none());
     drag(&mut visual, enter());
     let option = Modifiers {
         alt: true,
@@ -415,6 +416,20 @@ fn finder_sequence_previews_converted_lengths_and_commits_one_lane(cx: &mut Test
     visual.run_until_parked();
     let first = visual.debug_bounds("finder-clip-0").unwrap();
     let second = visual.debug_bounds("finder-clip-1").unwrap();
+    for (selector, clip) in [
+        ("external-waveform-0", first),
+        ("external-waveform-1", second),
+    ] {
+        let waveform = visual.debug_bounds(selector).expect("waveform before drop");
+        assert!(waveform.top() > clip.top() && waveform.bottom() <= clip.bottom());
+        assert!(waveform.size.height > gpui::px(0.));
+        assert!(f32::from(clip.size.width - waveform.size.width).abs() <= 2.);
+    }
+    editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, 0);
+        assert!(state.waveforms.is_empty() && state.project.tracks().is_empty());
+    });
     assert_eq!(first.origin.y, second.origin.y);
     assert!((f32::from(first.right() - second.left())).abs() <= 1.);
     assert!((f32::from(second.size.width - first.size.width * 2.)).abs() <= 3.);
@@ -601,6 +616,7 @@ fn finder_dense_selection_track_limit_cancel_and_replacement(cx: &mut TestAppCon
     send(&mut visual, Drop::Exited);
     visual.run_until_parked();
     assert!(visual.debug_bounds("finder-clip-0").is_none());
+    assert!(visual.debug_bounds("external-waveform-0").is_none());
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().revision, 0)
     });

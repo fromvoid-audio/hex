@@ -452,6 +452,8 @@ each strip lists the track's devices, sends, pan, fader and peak level. click a 
 
 # audio clips
 
+drag an audio file from outside hex over the arrangement to see its waveform under the filename before you drop it. move the preview to line up a transient with the grid. the name appears first while hex reads the sample. if an overview is unavailable, you can still place the clip by its outline.
+
 ![the audio clip editor.](images/audio.png)
 
 select an audio clip to open the clip editor. **events** shows the pieces inside the clip and **source** shows the original file.

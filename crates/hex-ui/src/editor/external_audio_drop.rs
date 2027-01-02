@@ -11,6 +11,7 @@ mod loading_waveform;
 mod packages;
 mod preview;
 mod progress;
+mod waveform_span;
 pub(super) use loading_waveform::progressive_waveform_plot;
 pub(super) use preview::AudioHover;
 pub(super) use progress::ImportDisplay;
