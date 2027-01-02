@@ -227,6 +227,43 @@ fn a_jam_armed_before_play_lands_where_it_was_heard(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn finishing_between_ticks_records_the_last_launch_through_the_callback_cut(
+    cx: &mut TestAppContext,
+) {
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    jam.press("session-jam-record");
+    jam.run_until("stopped", |seen| !seen.playing);
+    jam.command(PlaybackCommand::Play);
+    jam.run_until("first beat", |seen| seen.performance_frame > 100);
+    jam.launch(jam.clips[1]);
+    jam.run_until("last display tick", |seen| {
+        seen.performance_frame >= BEAT - 128
+    });
+    // Let audio cross the launch boundary without an editor tick.
+    for _ in 0..10 {
+        jam.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    let cut = jam.editor.read_with(&jam.visual, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .transport_observation()
+            .unwrap()
+            .performance_frame
+    });
+    assert!(cut > BEAT);
+    jam.press("session-jam-record");
+    let project = jam.project();
+    let [clip] = project.track(jam.tracks[1]).unwrap().midi_clips() else {
+        panic!("expected the last launch")
+    };
+    assert_eq!(clip.start(), BeatTime::ONE);
+    let end = BeatTime::from_raw(clip.start().raw() + clip.length().raw());
+    assert_eq!(project.tempo_map().beat_to_frame(end).unwrap(), cut);
+    jam.close();
+}
+
+#[gpui::test]
 fn a_jam_over_arrangement_clips_waits_for_a_choice(cx: &mut TestAppContext) {
     let _guard = graph_layout_tests::status_fixture_guard();
     let mut jam = Jam::new(cx);
@@ -294,6 +331,109 @@ fn an_interrupted_jam_needs_confirmation_and_recovers_only_the_complete_part(
     assert_eq!(clip.start(), BeatTime::ONE);
     let end = BeatTime::from_raw(clip.start().raw() + clip.length().raw());
     assert_eq!(after.tempo_map().beat_to_frame(end).unwrap(), through);
+    jam.close();
+}
+
+#[gpui::test]
+fn refused_placement_keeps_the_jam_and_can_write_selected_launches(cx: &mut TestAppContext) {
+    use hex_engine::{AppliedSessionRouteTransition, SessionMidiOrigin};
+    let _guard = graph_layout_tests::status_fixture_guard();
+    let mut jam = Jam::new(cx);
+    jam.catch_up();
+    let before = jam.project();
+    let start = SessionPerformanceClock {
+        output_identity: 1,
+        transport_epoch: 1,
+        performance_frame: 0,
+        content_frame: 0,
+        loop_region: None,
+    };
+    let mut capture = SessionPerformanceCapture::new(
+        &before,
+        SessionPerformanceStart {
+            clock: start,
+            performance_beat: BeatTime::ZERO,
+            routes: jam
+                .tracks
+                .map(|track| (track, AppliedSessionRouteTarget::Arrangement))
+                .to_vec(),
+        },
+    );
+    let count = hex_project::MAX_CLIPS;
+    let mut previous = [AppliedSessionRouteTarget::Arrangement; 2];
+    for i in 0..count {
+        let index = usize::from(i + 1 == count);
+        let beat = BeatTime::from_quarters(16 + i as u64).unwrap();
+        let at = before.tempo_map().beat_to_frame(beat).unwrap();
+        let target = AppliedSessionRouteTarget::SessionMidi {
+            clip: jam.clips[index],
+            origin: SessionMidiOrigin::launch(beat),
+        };
+        capture.record(
+            &[DeliveredRouteTransition {
+                output_identity: 1,
+                transport_epoch: 1,
+                transition: AppliedSessionRouteTransition {
+                    track: jam.tracks[index],
+                    scene: Some(before.scenes()[0].id()),
+                    target,
+                    previous: std::mem::replace(&mut previous[index], target),
+                    beat,
+                    performance_frame: at,
+                    content_frame: at,
+                    loop_pass: 0,
+                },
+            }],
+            false,
+        );
+    }
+    let end = (16 + count as u64) * BEAT;
+    assert!(capture.observe(SessionPerformanceClock {
+        performance_frame: end,
+        content_frame: end,
+        ..start
+    }));
+    assert_eq!(capture.first_unconfirmed_frame(), None);
+    jam.editor.update(&mut jam.visual, |view, cx| {
+        view.session_grid.jam.generation = view.project_generation;
+        view.write_jam_recording(
+            Box::new(super::Jam {
+                capture,
+                before: before.clone(),
+                moves: Moves::Heard(None),
+                interruption: None,
+                preview_revision: None,
+                can_split: false,
+            }),
+            false,
+        );
+        assert!(view.worker_requests_pending > 0);
+        assert!(!view.status.starts_with("jam recorded"));
+        cx.notify();
+    });
+    pump(&jam.editor, &mut jam.visual);
+    assert_eq!(jam.project(), before);
+    jam.editor.update(&mut jam.visual, |view, cx| {
+        assert!(view.session_grid.jam.needs_confirmation());
+        assert!(
+            view.error
+                .as_ref()
+                .is_some_and(|e| e.contains("clip limit"))
+        );
+        view.tracks
+            .selection
+            .select(&before, jam.tracks[1], false, false);
+        cx.notify();
+    });
+    jam.press("session-jam-selected");
+    let after = jam.project();
+    assert_eq!(after.track(jam.tracks[1]).unwrap().midi_clips().len(), 1);
+    assert_eq!(
+        after.track(jam.tracks[0]).unwrap().midi_clips(),
+        before.track(jam.tracks[0]).unwrap().midi_clips()
+    );
+    assert!(jam.visual.debug_bounds("session-jam-replace").is_some());
+    jam.press("session-jam-discard");
     jam.close();
 }
 
