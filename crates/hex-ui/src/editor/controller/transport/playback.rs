@@ -453,8 +453,10 @@ impl EditorView {
         self.audio_pub.deferred_metadata_seek = None;
         self.cancel_section_launch_wait();
         self.invalidate_prepared_seek();
-        let starting_capture =
-            !playing && (self.starting_cell_transport() || self.starting_arrangement_midi());
+        let starting_capture = !playing
+            && (self.starting_cell_transport()
+                || self.starting_arrangement_midi()
+                || self.starting_arrangement_input());
         let Some(ticket) = self.audio.as_mut().and_then(|audio| {
             if starting_capture {
                 audio

@@ -123,8 +123,15 @@ impl Receipt {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Arm {
+    target: Target,
+    punch: Option<u64>,
+    interface: bool,
+}
+
 pub struct Control {
-    commands: Producer<(Target, Option<u64>)>,
+    commands: Producer<Arm>,
     events: inbox::Inbox,
     terminals: Consumer<Receipt>,
     finish_intent: Arc<AtomicU64>,
@@ -140,7 +147,7 @@ pub(crate) struct OverdubEnd {
 }
 pub(crate) struct Callback {
     overdub_end: Option<OverdubEnd>,
-    commands: Consumer<(Target, Option<u64>)>,
+    commands: Consumer<Arm>,
     arrangement_punch: Option<u64>,
     events: Producer<Receipt>,
     terminals: Producer<Receipt>,
@@ -159,7 +166,7 @@ pub(crate) struct Callback {
 }
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
-    ChannelStorage::ring_bytes::<(Target, Option<u64>)>(1)?
+    ChannelStorage::ring_bytes::<Arm>(1)?
         .checked_add(ChannelStorage::ring_bytes::<Receipt>(EVENT_CAPACITY)?)?
         .checked_add(ChannelStorage::ring_bytes::<Receipt>(TERMINAL_CAPACITY)?)?
         .checked_add(std::mem::size_of::<AtomicU64>())
@@ -217,7 +224,16 @@ impl Control {
         target: Target,
         punch: Option<u64>,
     ) -> Result<(), &'static str> {
-        if punch.is_some() && target.capture.route != MidiCaptureRoute::Arrangement {
+        self.begin_recording(target, punch, false)
+    }
+
+    pub(crate) fn begin_recording(
+        &mut self,
+        target: Target,
+        punch: Option<u64>,
+        interface: bool,
+    ) -> Result<(), &'static str> {
+        if (punch.is_some() || interface) && target.capture.route != MidiCaptureRoute::Arrangement {
             return Err("a rolling punch requires an arrangement target");
         }
         if self.target.is_some() {
@@ -234,7 +250,15 @@ impl Control {
             status.reserve_midi_begin()?;
         }
         self.finish_intent.store(0, Release);
-        if self.commands.push((target, punch)).is_err() {
+        if self
+            .commands
+            .push(Arm {
+                target,
+                punch,
+                interface,
+            })
+            .is_err()
+        {
             if let Some(status) = &self.status {
                 status.midi_end();
             }
@@ -314,8 +338,16 @@ impl Callback {
     pub(crate) fn target(&self) -> Option<Target> {
         self.target
     }
+    /// Peek before consuming. A cancelled request must still be reaped even
+    /// if its partner could not open or was withdrawn during preparation.
+    pub(crate) fn pending_arm(&mut self) -> Option<(u64, bool)> {
+        let arm = self.commands.peek().ok()?;
+        let id = arm.target.capture.take_id;
+        let finishing = self.finish_intent.load(Acquire) >> 2 == id;
+        Some((id, arm.interface && !finishing))
+    }
     pub(crate) fn next_arm(&mut self) -> Option<Target> {
-        let (target, punch) = self.commands.pop().ok()?;
+        let Arm { target, punch, .. } = self.commands.pop().ok()?;
         self.arrangement_punch = punch;
         Some(target)
     }
@@ -735,6 +767,45 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn withdrawing_a_paired_arm_before_device_admission_releases_the_next_arm() {
+        let (mut control, mut callback) = channel();
+        let mut target = target();
+        for cancel in [true, false] {
+            let id = target.capture.take_id;
+            control.begin_recording(target, Some(912), true).unwrap();
+            assert_eq!(callback.pending_arm(), Some((id, true)));
+            if cancel {
+                control.cancel();
+            } else {
+                control.finish();
+            }
+            assert_eq!(callback.pending_arm(), Some((id, false)));
+            let request = callback.next_arm().unwrap();
+            callback.accept(request);
+            callback.finish();
+            let receipt = control.try_receipt();
+            if cancel {
+                assert!(matches!(
+                    receipt,
+                    Some(Receipt::Aborted {
+                        reason: AbortReason::Cancelled,
+                        last_delivered: None,
+                        ..
+                    })
+                ));
+            } else {
+                assert!(matches!(
+                    receipt,
+                    Some(Receipt::Finished { clock: None, .. })
+                ));
+            }
+            assert!(control.try_receipt().is_none());
+            assert!(control.target().is_none());
+            target.capture.take_id += 1;
+        }
+    }
+
     #[test]
     fn arrangement_punch_uses_performance_time_inside_a_looping_quantum() {
         for (region, expected, pass) in [(None, 117, 0), (Some((40, 110)), 47, 1)] {
