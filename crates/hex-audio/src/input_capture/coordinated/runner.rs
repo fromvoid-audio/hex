@@ -273,6 +273,9 @@ fn prepare_output_history(
             Ok(Some(end)) => return Err(CoordinatedFailure::OutputStopped(end)),
             Ok(None) => {}
         }
+        if index.is_empty() && output.interface_count.is_some() {
+            input.keep_count_in_history();
+        }
         while checked < index.len() {
             let Some(packet) = index.packet(checked) else {
                 output.stop();
@@ -668,13 +671,16 @@ fn coordinate(
         return failure(path, None, CoordinatedFailure::OutputNotReady);
     }
     let prepare_start = Instant::now();
+    let prepare_timeout = timeouts.prepare.saturating_add(Duration::from_secs_f64(
+        output.interface_count.unwrap_or(0) as f64 / f64::from(output.sample_rate()),
+    ));
     if let Err(reason) = prepare_output_history(
         &mut input,
         &mut output,
         &mut index,
         &signals,
         prepare_start,
-        timeouts.prepare,
+        prepare_timeout,
     ) {
         return failure(path, None, reason);
     }
@@ -695,7 +701,7 @@ fn coordinate(
             &mut index,
             &signals,
             prepare_start,
-            timeouts.prepare,
+            prepare_timeout,
         )
     {
         return failure(path, None, reason);

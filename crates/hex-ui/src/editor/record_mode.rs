@@ -656,6 +656,21 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn starting_arrangement_input(&self) -> bool {
+        self.recording.mode.normal_record_enabled()
+            && self.armed_interface().is_some()
+            && self.state.as_ref().is_some_and(|s| {
+                self.capture_attempt(&s.project, s.revision, 0)
+                    .is_some_and(|attempt| {
+                        matches!(
+                            attempt.arm,
+                            CaptureArm::Single(_, TrackRecordKind::Audio)
+                                | CaptureArm::Paired { .. }
+                        )
+                    })
+            })
+    }
+
     pub(in crate::editor) fn starting_arrangement_midi(&self) -> bool {
         self.mode == EditorMode::Arrangement
             && self.recording.mode.normal_record_enabled()
@@ -673,7 +688,8 @@ impl EditorView {
         // A console cell keeps the inputs until its own take is done.
         if !self.recording.mode.normal_record_enabled()
             || (self.count_remaining().is_some()
-                && !(self.arrangement_punch().is_some() && self.starting_arrangement_midi()))
+                && !(self.arrangement_punch().is_some()
+                    && (self.starting_arrangement_midi() || self.starting_arrangement_input())))
             || self.session_grid.cell_recording.is_some()
             || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
@@ -748,6 +764,27 @@ impl EditorView {
                 self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                 return true;
             }
+            if self.armed_interface() == Some(destination) {
+                let holding = self.session_grid.cell_start.is_some();
+                let late = holding && status.performance_frame.load(Acquire) != 0;
+                match self.interface_ready() {
+                    Ok(true) if !late => {}
+                    Ok(false) if !late && (holding || self.arrangement_punch().is_some()) => {
+                        let waiting = "preparing audio input";
+                        if self.status == waiting {
+                            return false;
+                        }
+                        self.status = waiting.into();
+                        return true;
+                    }
+                    result => {
+                        self.disarm_normal_record();
+                        self.error = Some(result.err().unwrap_or_else(||
+                            "audio input was not ready at the punch · arm the track before recording".into()).into());
+                        return true;
+                    }
+                }
+            }
             // The recorder pins the applied graph until Stop. Give a newly
             // selected keyboard time to connect before pinning the graph,
             // or its preparation would be refused as an edit during capture.
@@ -788,7 +825,7 @@ impl EditorView {
                 self.midi_editor.recorder.paired_audio = audio;
                 // An already monitored input can be armed in this same
                 // gesture, before another key or audio quantum arrives.
-                if midi.is_some() && audio.is_none() {
+                if midi.is_some() && (audio.is_none() || audio == self.armed_interface()) {
                     self.tick_midi_recording();
                 }
             }

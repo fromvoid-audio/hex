@@ -1282,3 +1282,40 @@ fn an_armed_device_keeps_the_punch_while_storage_opens() {
         std::fs::remove_dir(root).unwrap();
     }
 }
+
+#[test]
+fn paired_reader_and_keys_wait_for_one_callback_and_trim_the_count_inside_it() {
+    let (mut control, mut callback) = sample_recording::channel(48_000);
+    let mut reader = control
+        .start_interface(source(), Some(91), Some(74))
+        .unwrap();
+    // The device may render after MIDI arm or audio admission independently.
+    assert!(!callback.release_interface(91));
+    assert!(reader.ready());
+    callback.begin(64);
+    assert!(callback.selection().is_none());
+    assert!(!callback.release_interface(90));
+    assert!(callback.release_interface(91));
+    let project = hex_project::Project::new(48_000).unwrap();
+    let map = hex_engine::PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
+    let mut index = OutputClockIndex::new(&reader);
+    for start in [0_u32, 64, 128] {
+        callback.begin(64);
+        callback.trim_interface_count(u64::from(start));
+        let (_, stage) = callback.observation().unwrap();
+        stage.observe_timing(0, 1000 + u64::from(start), 64, &map);
+        callback.set_output_clock(Some(OutputClock {
+            playback: StreamInstant::new(50, 0),
+            offset_frames: start,
+            graph_latency_frames: Some(0),
+            origin: sample_recording::OutputClockOrigin::CoreAudioHostTime,
+        }));
+        callback.finish(true);
+        assert!(index.poll(&mut reader).unwrap().is_none());
+    }
+    assert_eq!(index.len(), 2);
+    let head = index.packet(0).unwrap();
+    assert_eq!((head.clock.offset_frames, head.frames), (74, 54));
+    assert_eq!(head.timing.first().unwrap().timeline_start, 1074);
+    assert_eq!(index.packet(1).unwrap().frames, 64);
+}

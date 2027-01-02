@@ -12,6 +12,7 @@ pub(super) const NATIVE_RECORDING_SUPPORTED: bool = cfg!(any(
     all(windows, target_arch = "x86_64"),
 ));
 
+mod armed_input;
 mod input_menu;
 mod loop_switch;
 mod paused_input;
@@ -127,6 +128,9 @@ pub(super) struct Recorder {
     stage: Stage,
     clock: Option<loop_switch::TakeClock>,
     paused_input: PausedInput,
+    armed_input: Option<armed_input::Armed>,
+    #[cfg(test)]
+    fixture_arm: Option<hex_audio::input_capture::ArmedInput>,
     record_after_monitor: Option<Binding>,
     pending_commit: Option<PendingCommit>,
     stop_transport_after: bool,
@@ -235,7 +239,10 @@ impl Recorder {
         });
     }
     pub(super) fn needs_poll(&self) -> bool {
-        self.blocks_edits() || self.retiring_monitor_output.is_some() || self.paused_input.pending()
+        self.blocks_edits()
+            || self.retiring_monitor_output.is_some()
+            || self.paused_input.pending()
+            || self.armed_input.is_some()
     }
     pub(super) fn label(&self) -> &'static str {
         match self.stage {
@@ -292,6 +299,9 @@ impl Recorder {
     }
 
     pub(super) fn set_armed_track(&mut self, armed: Option<(u64, hex_project::TrackId)>) {
+        if self.armed_track != armed {
+            self.armed_input = None;
+        }
         self.armed_track = armed;
     }
 
@@ -309,7 +319,7 @@ impl Recorder {
                 .armed_track
                 .is_some_and(|(_, id)| project.track(id).is_none_or(|track| track.is_group()))
         {
-            self.armed_track = None;
+            self.set_armed_track(None);
         }
     }
 
@@ -335,7 +345,8 @@ impl Recorder {
                 .unwrap_or(Duration::ZERO)
         };
         self.record_after_monitor = None;
-        let mut ok = self.paused_input.shutdown(remaining());
+        let mut ok = self.shutdown_arm(remaining());
+        ok &= self.paused_input.shutdown(remaining());
         match std::mem::take(&mut self.stage) {
             Stage::Idle => {}
             Stage::Routed(mut take) => {

@@ -111,10 +111,10 @@ impl ArmedInput {
 
 // rtrb guarantees that the prefix stays immutable until we release it. Leave
 // the consumer at a callback boundary, including multi-packet device bursts.
-fn retain_recent<T>(queue: &mut Consumer<Block<T>>, keep: usize) {
+fn retain_recent<T>(queue: &mut Consumer<Block<T>>, keep: usize) -> bool {
     let count = queue.slots();
     if count <= keep {
-        return;
+        return false;
     }
     if let Ok(chunk) = queue.read_chunk(count) {
         let (first, last) = chunk.as_slices();
@@ -127,6 +127,19 @@ fn retain_recent<T>(queue: &mut Consumer<Block<T>>, keep: usize) {
             .last()
             .unwrap_or(0);
         chunk.commit(cut);
+        return cut != 0;
+    }
+    false
+}
+
+impl InputCapture {
+    pub(in crate::input_capture) fn keep_count_in_history(&mut self) {
+        if self.prefetched.is_some() {
+            let keep = crate::sample_recording::writer_packets(self.source().1.sample_rate, 1) / 2;
+            if retain_recent(&mut self.input, keep) {
+                self.prefetched = self.input.pop().ok();
+            }
+        }
     }
 }
 

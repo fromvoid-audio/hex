@@ -360,6 +360,11 @@ impl Callback {
             self.capture.rolling_recorder_mut().begin(0, None, rate);
         } else {
             self.capture.sample_recording_mut().begin(output.len());
+            if let Some((_, performance, true)) = initial {
+                self.capture
+                    .sample_recording_mut()
+                    .trim_interface_count(performance);
+            }
             self.capture
                 .rolling_recorder_mut()
                 .begin(output.len(), rolling_generation, rate);

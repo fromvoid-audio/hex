@@ -744,7 +744,7 @@ mod tests {
         for (physical, files) in [(true, 1_u64), (false, 1), (false, 2)] {
             let (mut control, _callback) = crate::sample_recording::channel(8_000);
             let mut reader = control
-                .start_inner(2, &[], !physical, None, physical)
+                .start_inner(2, &[], !physical, None, physical.then(Default::default))
                 .unwrap();
             assert_eq!(reader.sources().len(), usize::from(!physical));
             if files == 2 {

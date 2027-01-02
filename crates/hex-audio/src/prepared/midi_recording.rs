@@ -158,7 +158,10 @@ impl Callback {
         if self.capture.midi_recording().has_staged() {
             self.invalidate_midi_recording(AbortReason::OutputFailed);
         }
-        let new = if self.capture.midi_recording().target().is_none() {
+        let new = if self.capture.midi_recording().target().is_none()
+            && let Some((id, paired)) = self.capture.midi_recording_mut().pending_arm()
+            && (!paired || self.capture.sample_recording_mut().release_interface(id))
+        {
             self.capture.midi_recording_mut().next_arm()
         } else {
             None

@@ -144,6 +144,11 @@ impl EditorView {
             active_gesture: false,
         };
         let document = state.document_path.clone();
+        let use_arm = cell.is_none()
+            && self.armed_interface() == Some(track)
+            && self.recording.mode.normal_record_enabled();
+        let punch = self.arrangement_punch();
+        let pair = self.midi_editor.recorder.paired_take_id(track);
         let console_start = self.console_recording_start();
         let Some(audio) = self.audio.as_mut() else {
             self.error = Some("audio output is unavailable".into());
@@ -185,7 +190,12 @@ impl EditorView {
             return;
         }
         let rate = audio.sample_rate;
-        let mut reader = match audio.control.start_bound_output_recording(source) {
+        let clock = if use_arm {
+            audio.control.start_interface_recording(source, punch, pair)
+        } else {
+            audio.control.start_bound_output_recording(source)
+        };
+        let mut reader = match clock {
             Ok(reader) => reader,
             Err(error) => {
                 self.error = Some(error.to_string().into());
@@ -227,13 +237,17 @@ impl EditorView {
                 .as_ref()
                 .and_then(|state| state.project.loop_region()),
         );
-        let setup = match spawn_selected_take_setup(
-            reader,
-            rate,
-            move || hex_session::service::sample_take_root(document.as_deref()),
-            input,
-            software_monitor,
-        ) {
+        let root = move || hex_session::service::sample_take_root(document.as_deref());
+        let setup = if use_arm {
+            self.recording
+                .audio
+                .claim_arm()
+                .map_err(std::io::Error::other)
+                .and_then(|owner| owner.start(reader, root))
+        } else {
+            spawn_selected_take_setup(reader, rate, root, input, software_monitor)
+        };
+        let setup = match setup {
             Ok(setup) => setup,
             Err(error) => {
                 self.error = Some(format!("audio recording setup failed · {error}").into());
@@ -348,7 +362,7 @@ impl EditorView {
                 self.recording.audio.retiring_monitor_output = None;
             }
         }
-        let paused_changed = self.tick_paused_input();
+        let paused_changed = self.tick_paused_input() | self.tick_armed_input();
         if !self.recording.audio.paused_input.pending()
             && self.recording.audio.retiring_monitor_output.is_none()
             && let Some(binding) = self.recording.audio.record_after_monitor.take()
