@@ -150,6 +150,15 @@ pub enum MidiCommand {
         remove: Vec<NoteId>,
         insert: Vec<MidiExpressiveNoteInsert>,
     },
+    /// Replace the live clip-local layer without changing authored notes.
+    SetMidiGenerator {
+        clip: ClipId,
+        generator: Option<crate::generator::Generator>,
+    },
+    /// Commit the projected layer as ordinary notes and detach the generator.
+    BakeMidiGenerator {
+        clip: ClipId,
+    },
     /// Remember the editor mode without changing any gates or lane lengths.
     SetMidiPatternMode {
         clip: ClipId,

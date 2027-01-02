@@ -158,6 +158,9 @@ pub(super) fn restore_session(
                 let source_start = crate::BeatTime::from_raw(clip.source.source_start_raw);
                 let loop_start = crate::BeatTime::from_raw(clip.source.loop_start_raw);
                 let loop_end = crate::BeatTime::from_raw(clip.source.loop_end_raw);
+                if let Some(g) = &clip.source.generator {
+                    g.validate(source_length)?;
+                }
                 crate::midi::validate_source_boundary(
                     source_length,
                     source_start,
@@ -251,6 +254,7 @@ pub(super) fn restore_session(
                         }),
                         one_shot_boundary: clip.source.one_shot_boundary,
                         pattern_mode: clip.source.pattern_mode,
+                        generator: clip.source.generator.map(std::sync::Arc::new),
                         pattern_lengths: crate::MidiSource::validated_pattern_lengths(
                             clip.source.pattern_lengths,
                         )?,

@@ -351,6 +351,8 @@ pub(in super::super) struct MidiClipDtoSer<'a> {
     playback_offset_raw: u64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pattern_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generator: Option<super::generator::GeneratorDto>,
     #[serde(skip_serializing_if = "<[(u8, u16)]>::is_empty")]
     pattern_lengths: &'a [(u8, u16)],
     one_shot_boundary: OneShotBoundaryDto,
@@ -379,6 +381,8 @@ pub(in super::super) struct MidiClipDtoDe {
     playback_offset_raw: u64,
     #[serde(default, deserialize_with = "super::midi::read_pattern_mode")]
     pattern_mode: bool,
+    #[serde(default, deserialize_with = "super::generator::read")]
+    generator: Option<super::generator::GeneratorDto>,
     #[serde(default, deserialize_with = "super::midi::read_pattern_lengths")]
     pattern_lengths: Vec<(u8, u16)>,
     one_shot_boundary: OneShotBoundaryDto,
@@ -407,6 +411,7 @@ impl<'a> MidiClipDtoSer<'a> {
             active: clip.active(),
             playback_offset_raw: clip.playback_offset().raw(),
             pattern_mode: source.pattern_mode(),
+            generator: source.generator().map(Into::into),
             pattern_lengths: source.pattern_lengths(),
             one_shot_boundary: match source.one_shot_boundary() {
                 MidiOneShotBoundary::SourceEnd => OneShotBoundaryDto::SourceEnd,
@@ -448,6 +453,7 @@ impl MidiClipDtoDe {
             active: self.active,
             playback_offset_raw: self.playback_offset_raw,
             pattern_mode: self.pattern_mode,
+            generator: self.generator.map(Into::into),
             pattern_lengths: self.pattern_lengths,
             one_shot_boundary: match self.one_shot_boundary {
                 OneShotBoundaryDto::SourceEnd => MidiOneShotBoundary::SourceEnd,

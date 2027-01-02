@@ -17,6 +17,20 @@ fn any_midi_source(project: &Project, matches: impl Fn(&hex_project::MidiSource)
             })
 }
 
+pub(crate) fn contains_midi_generators(project: &Project) -> bool {
+    any_midi_source(project, |source| source.generator().is_some())
+        || project
+            .scenes()
+            .iter()
+            .filter_map(|s| s.timeline())
+            .flat_map(|t| t.lanes())
+            .any(|(_, lane)| {
+                lane.midi_clips()
+                    .iter()
+                    .any(|clip| clip.generator().is_some())
+            })
+}
+
 pub(crate) fn contains_midi_pattern_lengths(project: &Project) -> bool {
     any_midi_source(project, |source| !source.pattern_lengths().is_empty())
 }

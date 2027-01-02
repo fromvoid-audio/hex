@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = CONSOLE_RECORDING_PAD_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = MIDI_GENERATOR_SCHEMA_VERSION;
+/// Only live MIDI generator recipes require schema 202. Earlier clips have no live layer.
+pub const MIDI_GENERATOR_SCHEMA_VERSION: u32 = 202;
 /// Schema 201 adds explicit actions for the selected Console cell. Earlier
 /// mappings keep their launch, stop-all and cancel-all semantics.
 pub const CONSOLE_RECORDING_PAD_SCHEMA_VERSION: u32 = 201;

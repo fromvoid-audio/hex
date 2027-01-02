@@ -105,7 +105,7 @@ fn split_halves(
         .raw()
         .checked_add(left_length.raw())
         .ok_or(Invalid("midi split source window overflow"))?;
-    if original.looping() {
+    if original.looping() || original.generator().is_some() {
         // The same elapsed window as a left trim chases a crossing gate
         // once and keeps notes, expression and volume on their source clock.
         // split_clip assigns independent note identities to the new pattern.
@@ -227,6 +227,7 @@ fn split_halves(
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             pattern_mode: left.source.pattern_mode,
+            generator: None,
             pattern_lengths: left.source.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,

@@ -242,6 +242,8 @@ impl Command {
                 | MidiCommand::AddMidiNote { clip, .. }
                 | MidiCommand::AddMidiNotes { clip, .. }
                 | MidiCommand::SetMidiNotesActive { clip, .. }
+                | MidiCommand::SetMidiGenerator { clip, .. }
+                | MidiCommand::BakeMidiGenerator { clip }
                 | MidiCommand::SetMidiPatternMode { clip, .. }
                 | MidiCommand::SetMidiPatternLength { clip, .. }
                 | MidiCommand::EditMidiNotes { clip, .. }

@@ -154,6 +154,7 @@ impl MidiClip {
         edge: TrimEdge,
         beat: BeatTime,
     ) -> Result<MidiClipStretch, Invalid> {
+        self.require_baked()?;
         crate::midi::validate_clip(self.start(), self.length())?;
         self.source_playback()?;
         let end = self

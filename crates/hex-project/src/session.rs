@@ -1194,6 +1194,9 @@ pub(crate) fn apply(
                 looping,
                 target.source.one_shot_boundary(),
             )?;
+            if let Some(g) = target.source.generator() {
+                g.validate(source_length)?;
+            }
             target.volume.validate_source_length(source_length)?;
             for note in target.source.notes() {
                 crate::midi::validate_note(
