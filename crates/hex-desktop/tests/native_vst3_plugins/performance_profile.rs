@@ -299,6 +299,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     };
     let mut times = Vec::with_capacity(SAMPLES as usize);
     let mut late_starts = 0;
+    let mut late_deliveries = 0;
     let mut max_start_lateness = Duration::ZERO;
     let mut late_callbacks = Vec::with_capacity((WARMUP + SAMPLES) as usize);
     let mut frames = vec![[0.0; 2]; block];
@@ -368,6 +369,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         if index >= WARMUP {
             times.push(elapsed);
             late_starts += usize::from(start_lateness >= budget);
+            late_deliveries += usize::from(start_lateness + elapsed > budget);
             max_start_lateness = max_start_lateness.max(start_lateness);
         }
         if minimum_callback_spacing && (start_lateness >= budget || elapsed > budget) {
@@ -433,7 +435,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     let misses = times.iter().filter(|&&time| time > budget).count();
     let plugin_quantum = if plugins == 0 { 0 } else { PLUGIN_QUANTUM };
     println!(
-        "dense_playback rate={rate} block={block} tracks={TRACKS} utility=48 reverb=12 saturator=36 vst3={plugins} vst3_quantum={plugin_quantum} warmup={WARMUP} samples={SAMPLES} start_frame={start_frame} worker_blocks_before_resume={worker_blocks_before_resume} budget_ns={} mean_ns={mean} p50_ns={} p95_ns={} p99_ns={} max_ns={} misses={misses} late_starts={late_starts} max_start_lateness_ns={} first_signal={first_signal} audible_lag={audible_lag} worker_blocks={worker_blocks} degraded_devices={:?} pcm={fingerprint:016x}",
+        "dense_playback rate={rate} block={block} tracks={TRACKS} utility=48 reverb=12 saturator=36 vst3={plugins} vst3_quantum={plugin_quantum} warmup={WARMUP} samples={SAMPLES} start_frame={start_frame} worker_blocks_before_resume={worker_blocks_before_resume} budget_ns={} mean_ns={mean} p50_ns={} p95_ns={} p99_ns={} max_ns={} misses={misses} late_starts={late_starts} late_deliveries={late_deliveries} max_start_lateness_ns={} first_signal={first_signal} audible_lag={audible_lag} worker_blocks={worker_blocks} degraded_devices={:?} pcm={fingerprint:016x}",
         budget.as_nanos(),
         percentile(50),
         percentile(95),

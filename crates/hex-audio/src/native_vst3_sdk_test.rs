@@ -38,6 +38,7 @@ mod render_fault;
 pub mod rolling_recorder;
 pub mod sample_preview;
 pub mod sample_recording;
+mod timing_pages;
 pub use device::PluginOutputObservation;
 pub use device::{PluginBridgeQuantum, PreparedOutput, WorkerOutputProfile, WorkerPreparedOutput};
 pub use lifecycle::{
