@@ -244,7 +244,10 @@ impl Recorder {
         self.blocks_edits()
             || self.retiring_monitor_output.is_some()
             || self.paused_input.pending()
-            || self.armed_input.is_some()
+            || self
+                .armed_input
+                .as_ref()
+                .is_some_and(armed_input::Armed::needs_poll)
     }
     pub(super) fn label(&self) -> &'static str {
         match self.stage {
@@ -309,6 +312,10 @@ impl Recorder {
 
     pub(super) fn mark_paused_input_target_changed(&mut self) {
         self.paused_input.user_changed_target();
+    }
+
+    pub(super) fn paused_monitor_pending(&self) -> bool {
+        self.paused_input.pending()
     }
 
     pub(super) fn waiting_for_monitor_retirement(&self) -> bool {

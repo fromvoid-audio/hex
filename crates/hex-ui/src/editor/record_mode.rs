@@ -6,6 +6,9 @@ use hex_project::{Project, Track, TrackId};
 pub(super) use pre_roll::AfterCount;
 use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
+pub(super) const MISSED_INPUT_PUNCH: &str =
+    "audio input was not ready at the punch · arm the track before recording";
+
 /// A take keeps the exact applied source. Only an audio-equivalent comparison
 /// can relate an older preparation revision to the current authored project.
 pub(super) fn recording_source_is_current(
@@ -777,10 +780,20 @@ impl EditorView {
                         self.status = waiting.into();
                         return true;
                     }
+                    // Preserve the cancelable binding while the old monitor still
+                    // owns this input. Never prepare a MIDI partner in this state.
+                    Ok(false)
+                        if !late
+                            && !record_midi
+                            && self.recording.audio.paused_monitor_pending() => {}
                     result => {
                         self.disarm_normal_record();
-                        self.error = Some(result.err().unwrap_or_else(||
-                            "audio input was not ready at the punch · arm the track before recording".into()).into());
+                        self.error = Some(
+                            result
+                                .err()
+                                .unwrap_or_else(|| MISSED_INPUT_PUNCH.into())
+                                .into(),
+                        );
                         return true;
                     }
                 }

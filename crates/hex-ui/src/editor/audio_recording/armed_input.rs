@@ -19,6 +19,12 @@ pub(super) struct Armed {
     ready: bool,
 }
 
+impl Armed {
+    pub(super) fn needs_poll(&self) -> bool {
+        self.owner.is_ok()
+    }
+}
+
 impl Recorder {
     fn open_for_arm(&mut self, target: &Target) -> Result<ArmedInput, String> {
         #[cfg(test)]

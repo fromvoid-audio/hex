@@ -369,7 +369,15 @@ impl EditorView {
             && let Some(binding) = self.recording.audio.record_after_monitor.take()
         {
             if self.record_target_is_current(binding) {
-                if self.midi_editor.recorder.paired_audio == Some(binding.track) {
+                // A rolling gesture cannot recover the samples spent retiring
+                // the old monitor. Do not silently open a late replacement.
+                if binding.cell.is_none()
+                    && self.recording.mode.normal_record_enabled()
+                    && self.armed_interface() == Some(binding.track)
+                {
+                    self.disarm_failed_audio_take(binding);
+                    self.error = Some(super::super::record_mode::MISSED_INPUT_PUNCH.into());
+                } else if self.midi_editor.recorder.paired_audio == Some(binding.track) {
                     self.start_paired_audio_recording(binding.track);
                 } else {
                     self.toggle_audio_take(binding.cell.map(|scene| (binding.track, scene)));
