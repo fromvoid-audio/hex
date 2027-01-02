@@ -28,6 +28,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod armed;
+pub use armed::ArmedInput;
+
 /// Result of preparing a coordinated physical-input Arrangement take off the UI thread.
 pub struct PreparedTake {
     pub job: CoordinatedJob,
@@ -247,6 +250,17 @@ fn open_selected_take(
             None,
         )
     };
+    finish_setup(input, monitor, reader, resolve_root, cancel)
+}
+
+fn finish_setup(
+    input: InputCapture,
+    monitor: Option<Box<MonitorStream>>,
+    reader: Reader,
+    resolve_root: impl FnOnce() -> Result<PathBuf, String>,
+    cancel: &AtomicBool,
+) -> Result<PreparedTake, String> {
+    let software_monitor = monitor.is_some();
     let root = reader.prepare_recording_root(resolve_root()?)?;
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let stamp = SystemTime::now()

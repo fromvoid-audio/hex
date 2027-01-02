@@ -515,6 +515,10 @@ impl Reader {
         self.rate
     }
 
+    pub(crate) fn clock_admitted(&self) -> bool {
+        matches!(self.state.load(Acquire), RUNNING | CAPTURING)
+    }
+
     /// Start admitting callback chunks after the worker has prepared its sink.
     pub fn ready(&self) -> bool {
         self.state

@@ -651,20 +651,41 @@ fn captures_both_owners_and_returns_a_complete_clock_candidate() {
 #[test]
 #[cfg(any(target_os = "macos", windows))]
 fn output_lead_input_preroll_yields_alignable_recorded_samples() {
+    // The physical callback straddles the first audible frame. The 16
+    // valid samples at its end must precede the next full callback.
+    assert_retained_input(1_000_000, 48, 16, false);
+    assert_retained_input(1_333_333, 64, 0, false);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", windows))]
+fn a_prepared_input_carries_the_first_strike_across_output_start() {
+    assert_retained_input(1_000_000, 48, 16, true);
+    assert_retained_input(1_333_333, 64, 0, true);
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn assert_retained_input(playback_ns: u32, skipped: u64, retained: u64, prepared: bool) {
     let temp = Temp::new();
-    let (input, started) = input_with_preroll();
+    let (mut input, started) = input_with_preroll();
+    if prepared {
+        assert!(input.start_on_control());
+        started.recv_timeout(Duration::from_millis(500)).unwrap();
+        input.prefetched = Some(input.read_block().unwrap().unwrap());
+        assert!(!temp.0.exists());
+    }
     let (_control, mut callback, reader, map) = output();
     let mut job = spawn(input, reader, &temp.0);
     let deadline = Instant::now() + Duration::from_millis(700);
     let mut offset = 0;
-    let mut input_started = false;
+    let mut input_started = prepared;
     let display = loop {
         callback.begin(64);
         if let Some((layout, stage)) = callback.observation() {
             stage.observe(layout, ProjectSignal::Master, 0, &[[0.1, 0.1]; 64]);
             stage.observe_timing(0, u64::from(offset), 64, &map);
             callback.set_output_clock(Some(OutputClock {
-                playback: StreamInstant::new(50, 1_000_000),
+                playback: StreamInstant::new(50, playback_ns),
                 offset_frames: offset,
                 graph_latency_frames: Some(0),
                 origin: sample_recording::OutputClockOrigin::for_backend(
@@ -679,14 +700,16 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
         }
         if input_started
             && job.input_capturing_on_control()
-            && let Some(display) = job.waveform().filter(|wave| wave.frames() == 64)
+            && let Some(display) = job.waveform().filter(|wave| wave.frames() >= 64)
         {
             break display;
         }
         assert!(Instant::now() < deadline);
         thread::sleep(POLL);
     };
-    assert_eq!(display.extrema(0..64), Some([0.5; 2]));
+    assert_eq!(display.frames(), 64 + retained);
+    let low = if retained == 0 { 0.5 } else { 0.25 };
+    assert_eq!(display.extrema(0..retained + 64), Some([low, 0.5]));
     // Keep the same timestamp origin while the coordinator finishes.
     assert!(
         std::fs::metadata(&temp.0).unwrap().len() >= 44,
@@ -702,7 +725,7 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
             stage.observe(layout, ProjectSignal::Master, 0, &[[0.1, 0.1]; 64]);
             stage.observe_timing(0, u64::from(offset), 64, &map);
             callback.set_output_clock(Some(OutputClock {
-                playback: StreamInstant::new(50, 1_000_000),
+                playback: StreamInstant::new(50, playback_ns),
                 offset_frames: offset,
                 graph_latency_frames: Some(0),
                 origin: sample_recording::OutputClockOrigin::for_backend(
@@ -716,18 +739,21 @@ fn output_lead_input_preroll_yields_alignable_recorded_samples() {
         thread::sleep(POLL);
     };
     let take = result.arrangement_take(source()).unwrap();
-    assert_eq!((take.timeline_start, take.frames), (16, 64));
-    assert_eq!(take.preroll_frames, 64);
+    assert_eq!((take.timeline_start, take.frames), (0, 64 + retained));
+    assert_eq!(take.preroll_frames, skipped);
     assert_eq!(
         (display.timeline_start(), display.frames()),
         (Some(take.timeline_start), take.frames)
     );
     let mut wav = hex_media::WavFrameReader::open(
         take.path,
-        hex_media::WavReaderLimits::new(4_096, 64, 32, 64),
+        hex_media::WavReaderLimits::new(4_096, 128, 32, 128),
     )
     .unwrap();
-    assert_eq!(wav.read_frames(0, 64).unwrap(), vec![[0.5, 0.5]; 64]);
+    if retained != 0 {
+        assert_eq!(wav.read_frames(0, 16).unwrap(), vec![[0.25, 0.25]; 16]);
+    }
+    assert_eq!(wav.read_frames(retained, 64).unwrap(), vec![[0.5, 0.5]; 64]);
 }
 
 #[test]
@@ -1198,4 +1224,61 @@ fn preview_waits_for_confirmed_coverage_and_restarts_at_each_audible_wrap() {
     assert_eq!(extended.frames(), 64);
     assert_eq!(extended.extrema(20..21), Some([-1., 1.]));
     assert_eq!(last.frames(), 20);
+}
+
+#[cfg(all(feature = "worker-test-support", any(target_os = "macos", windows)))]
+#[test]
+fn an_armed_device_keeps_the_punch_while_storage_opens() {
+    use crate::input_capture::ArmedInput;
+    for monitored in [true, false] {
+        let (input, monitor, observer) = crate::input_capture::fixture::monitored_input().unwrap();
+        let mut prepared =
+            ArmedInput::from_test_input(input, monitored.then_some(monitor)).unwrap();
+        let deadline = Instant::now() + Duration::from_millis(900);
+        while !prepared.poll().unwrap() {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(observer.started());
+        let (_control, mut callback, reader, map) = output();
+        let root = crate::test_temp::unique_path("hex-armed-input");
+        let target = root.clone();
+        let (release, wait) = mpsc::sync_channel(1);
+        let mut setup = prepared
+            .start(reader, move || {
+                wait.recv_timeout(Duration::from_secs(1))
+                    .map_err(|e| e.to_string())?;
+                Ok(target)
+            })
+            .unwrap();
+        // Keep the worker behind a barrier while the first callback arrives.
+        let first = emit(&mut callback, &map, 0, true);
+        release.send(()).unwrap();
+        assert!(first, "the first output packet was lost to file setup");
+        let mut take = loop {
+            if let Ok(result) = setup.try_recv() {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        };
+        assert_eq!(take.monitor.is_some(), monitored);
+        if monitored {
+            take.job.permit_input_start_on_control();
+        }
+        let mut offset = 64;
+        while offset < 1152 || !take.job.waveform().is_some_and(|w| w.frames() == 1024) {
+            assert!(emit(&mut callback, &map, offset, true));
+            offset += 64;
+            assert!(Instant::now() < deadline);
+            thread::sleep(POLL);
+        }
+        take.job.stop_on_control();
+        let finished = wait_result(&mut take.job, &mut callback, &map, &mut offset);
+        let audio = finished.arrangement_take(source()).unwrap();
+        assert_eq!((audio.timeline_start, audio.frames), (0, 1024));
+        assert!(audio.path.starts_with(&root));
+        std::fs::remove_file(audio.path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }
