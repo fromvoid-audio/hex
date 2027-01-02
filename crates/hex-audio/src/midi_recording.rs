@@ -30,7 +30,8 @@ pub use inbox::MidiBacklog;
 
 const EVENT_CAPACITY: usize = 1024;
 const TERMINAL_CAPACITY: usize = 2; // one Armed plus one Finished/Aborted per take
-pub const MAX_TAKE_NOTES: u64 = 16_384;
+/// Maximum number of onsets buffered and replayed for a Console take.
+pub const MAX_TAKE_NOTES: u64 = hex_engine::midi_capture::replay::MAX_GATES as u64;
 const FINISH: u64 = 1;
 const CANCEL: u64 = 2;
 const MAX_TAKE_ID: u64 = u64::MAX >> 2;
@@ -629,7 +630,7 @@ impl Callback {
                 if content_frame < first || content_frame >= target.capture.end_frame {
                     continue;
                 }
-                if self.note_ons >= MAX_TAKE_NOTES {
+                if self.note_ons >= target.capture.route.note_limit() as u64 {
                     self.abort(AbortReason::TakeFull);
                     return;
                 }
@@ -1575,7 +1576,7 @@ mod tests {
         control.begin(target).unwrap();
         let requested = callback.next_arm().unwrap();
         callback.accept(requested);
-        callback.note_ons = MAX_TAKE_NOTES - 1;
+        callback.note_ons = target.capture.route.note_limit() as u64 - 1;
         let clock = MidiCaptureClock {
             content_frame: 0,
             performance_frame: 0,
@@ -1609,6 +1610,51 @@ mod tests {
     }
 
     #[test]
+    fn linear_admission_continues_across_the_console_replay_limit() {
+        let (mut control, mut callback) = channel();
+        let target = target();
+        control.begin(target).unwrap();
+        let requested = callback.next_arm().unwrap();
+        callback.accept(requested);
+        callback.note_ons = MAX_TAKE_NOTES - 1;
+        let clock = MidiCaptureClock {
+            content_frame: 0,
+            performance_frame: 0,
+            loop_pass: 0,
+        };
+        let notes = [
+            note(target, 0),
+            note(target, 1),
+            note(target, 2),
+            note(target, 3),
+        ];
+        callback.stage(clock, 4, 0);
+        let mut render = || {
+            callback.delivered(MidiCaptureRender {
+                binding: target.capture,
+                clock,
+                frames: 4,
+                events: &notes,
+            })
+        };
+        #[cfg(feature = "allocation-probe")]
+        assert_eq!(allocation_counter::measure(&mut render), Default::default());
+        #[cfg(not(feature = "allocation-probe"))]
+        render();
+        callback.finish();
+        assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+        for frame in 0..4 {
+            assert!(matches!(
+                control.try_receipt(),
+                Some(Receipt::Note { content_frame, .. }) if content_frame == frame
+            ));
+        }
+        assert!(matches!(
+            control.try_receipt(),
+            Some(Receipt::Finished { .. })
+        ));
+    }
+    #[test]
     fn note_limit_and_clock_refusals_are_explicit_and_do_not_publish_finish() {
         for invalid_clock in [false, true] {
             let (mut control, mut callback) = channel();
@@ -1616,7 +1662,7 @@ mod tests {
             control.begin(target).unwrap();
             let requested = callback.next_arm().unwrap();
             callback.accept(requested);
-            callback.note_ons = MAX_TAKE_NOTES - 1;
+            callback.note_ons = target.capture.route.note_limit() as u64 - 1;
             let notes = [note(target, 0), note(target, 2)];
             let clock = MidiCaptureClock {
                 content_frame: 0,

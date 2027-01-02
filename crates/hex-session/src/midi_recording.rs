@@ -30,7 +30,7 @@ use hex_project::{
 
 /// One take is bounded independently of the project's existing global note cap.
 /// The caller keeps its original spans until the canonical edit acknowledges.
-pub const MAX_MIDI_TAKE_NOTES: usize = 16_384;
+pub const MAX_MIDI_TAKE_NOTES: usize = hex_engine::midi_capture::MAX_ARRANGEMENT_NOTES;
 
 /// Indices in accepted onset order. Only take assembly can construct this
 /// permutation of the content-sorted notes after a loop wrap.

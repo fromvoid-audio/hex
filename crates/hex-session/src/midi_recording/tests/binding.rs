@@ -127,7 +127,7 @@ fn malformed_overfull_and_unsorted_takes_refuse_while_empty_take_has_no_edit() {
         finish_take(
             &project,
             &binding,
-            &[valid; MAX_MIDI_TAKE_NOTES + 1],
+            &vec![valid; MAX_MIDI_TAKE_NOTES + 1],
             12_000
         )
         .is_err()

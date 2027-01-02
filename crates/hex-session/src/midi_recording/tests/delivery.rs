@@ -855,3 +855,125 @@ fn switching_loop_rejects_rewinds_scope_edits_and_skipped_clocks_without_losing_
             .is_err()
     );
 }
+
+#[test]
+fn ninety_minutes_of_linear_midi_reopens_with_both_edges() {
+    use hex_engine::midi_capture::*;
+    let (project, track, _) = fixture();
+    let start = 32_000;
+    let binding = MidiTakeBinding::capture_track(
+        &project,
+        track,
+        start,
+        hex_project::ResolvedInputGrid::off(),
+    )
+    .unwrap();
+    assert!(binding.is_open_ended());
+    let clock = |performance_frame| MidiCaptureClock {
+        performance_frame,
+        content_frame: start + performance_frame,
+        loop_pass: 0,
+    };
+    let mut take = MidiTake::new(start, binding.end_frame(), clock(0)).unwrap();
+    let source = capture_source();
+    // Eight note-ons per second at the fixture's 8 kHz, with no count-in.
+    let count = 90 * 60 * 8_u64;
+    for i in 0..count {
+        for (offset, event) in [
+            (
+                0,
+                MidiCaptureEvent::On {
+                    pitch: 64,
+                    velocity: 90,
+                },
+            ),
+            (500, MidiCaptureEvent::Off),
+        ] {
+            let frame = i * 1000 + offset;
+            take.push(
+                AcceptedMidiNote {
+                    source,
+                    occurrence_id: i + 1,
+                    performance_frame: frame,
+                    event,
+                },
+                start + frame,
+            )
+            .unwrap_or_else(|e| panic!("onset {} · {e}", i + 1));
+        }
+    }
+    let end = take.finish(clock(count * 1000)).unwrap();
+    assert_eq!(take.notes().len(), count as usize);
+    let command = finish_take(&project, &binding, take.notes(), end)
+        .unwrap()
+        .unwrap();
+    let mut editor = Editor::new(project, 4).unwrap();
+    let Created::Clip(id) = editor.execute(command).unwrap() else {
+        panic!("new clip")
+    };
+    let bytes = hex_storage::encode(editor.project()).unwrap();
+    let reopened = hex_storage::decode(&bytes).unwrap();
+    let clip = reopened.midi_clip(id).unwrap();
+    assert_eq!(clip.notes().len(), count as usize);
+    for i in [0, count - 1] {
+        let n = &clip.notes()[i as usize];
+        let frame = |at| {
+            reopened
+                .tempo_map()
+                .beat_to_frame(BeatTime::from_raw(at))
+                .unwrap()
+        };
+        let onset = clip.start().raw() + n.start().raw();
+        assert_eq!(frame(onset), start + i * 1000);
+        assert_eq!(frame(onset + n.duration().raw()), start + i * 1000 + 500);
+    }
+}
+
+#[test]
+fn the_first_excess_linear_note_preserves_the_exact_admitted_prefix() {
+    use hex_engine::midi_capture::*;
+    let origin = MidiCaptureClock {
+        performance_frame: 0,
+        content_frame: 0,
+        loop_pass: 0,
+    };
+    let mut take = MidiTake::new(0, 200_000, origin).unwrap();
+    let source = capture_source();
+    for i in 0..=u64::from(u16::MAX) {
+        let event = |frame, event| AcceptedMidiNote {
+            source,
+            occurrence_id: i + 1,
+            performance_frame: frame,
+            event,
+        };
+        let at = i * 2;
+        let result = take.push(
+            event(
+                at,
+                MidiCaptureEvent::On {
+                    pitch: 64,
+                    velocity: 90,
+                },
+            ),
+            at,
+        );
+        if i == u64::from(u16::MAX) {
+            assert_eq!(result, Err("midi take capacity reached"));
+            let saved = take
+                .salvage(Some(MidiCaptureClock {
+                    performance_frame: at,
+                    content_frame: at,
+                    loop_pass: 0,
+                }))
+                .unwrap();
+            assert_eq!(saved.notes.len(), i as usize);
+            assert_eq!(saved.notes[0].start_frame, 0);
+            assert_eq!(saved.notes.last().unwrap().end_frame, at - 1);
+            return;
+        }
+        result.unwrap();
+        take.push(event(at + 1, MidiCaptureEvent::Off), at + 1)
+            .unwrap();
+    }
+    unreachable!();
+}
