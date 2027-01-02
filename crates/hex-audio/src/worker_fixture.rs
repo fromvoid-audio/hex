@@ -13,8 +13,8 @@ pub use crate::input_capture::fixture::{
 const WRITER_HANG_GUARD: Duration = Duration::from_secs(30);
 
 /// An opt-in pacing policy for the thread standing in for device callbacks.
-/// Never applied to an actual output, its controller or a worker. The caller
-/// must leave it before running control work between paced renders.
+/// Only the dedicated render thread enters this policy. The controller and
+/// load generators remain on their own schedules.
 #[cfg(target_os = "macos")]
 pub fn paced_callback_policy(
     period: Duration,
