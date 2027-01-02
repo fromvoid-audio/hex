@@ -5621,3 +5621,138 @@ fn schema_196_preserves_per_source_audio_inputs_only_when_routed() {
     assert!(editor.redo());
     assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
 }
+
+#[test]
+fn midi_generators_migrate_reopen_and_reject_malformed_parameters() {
+    use hex_project::generator::{Control, Generator, Kind};
+    use hex_project::{ClipCommand, MidiCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(MidiCommand::AddMidiTrack { name: "kit".into() }.into())
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let length = BeatTime::from_quarters(4).unwrap();
+    let Created::Clip(arrange) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("arrangement")
+    };
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "verse".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(session) = editor
+        .execute(
+            ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "beat".into(),
+                source_length: length,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("session")
+    };
+    editor
+        .execute(
+            MidiCommand::AddMidiNote {
+                clip: arrange,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                pitch: 36,
+                channel: 0,
+                velocity: 91,
+            }
+            .into(),
+        )
+        .unwrap();
+
+    let dir = crate::test_temp::TempDir::new("hex-midi-generators");
+    let old = dir.join("old.hex");
+    crate::save_new(&old, editor.project()).unwrap();
+    let original = std::fs::read(&old).unwrap();
+    let (legacy, token) = crate::load_with_token(&old).unwrap();
+    let mut editor = Editor::new(legacy, 16).unwrap();
+    for (clip, kind) in [(arrange, Kind::Rail), (session, Kind::Drift)] {
+        assert!(
+            editor
+                .project()
+                .midi_source(clip)
+                .unwrap()
+                .generator()
+                .is_none()
+        );
+        let mut generator = Generator::new(kind);
+        generator
+            .set(Control::Root, 57, Some(BeatTime::ONE))
+            .unwrap();
+        editor
+            .execute(
+                MidiCommand::SetMidiGenerator {
+                    clip,
+                    generator: Some(generator),
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(crate::schema_version_for(editor.project()), 202);
+    }
+    assert!(token.requires_save_confirmation(editor.project()).unwrap());
+    let new = dir.join("live.hex");
+    crate::save_new(&new, editor.project()).unwrap();
+    let reopened = crate::load_with_token(&new).unwrap().0;
+    assert_eq!(&reopened, editor.project());
+    assert_eq!(std::fs::read(&old).unwrap(), original);
+    let bytes = crate::encode(&reopened).unwrap();
+    let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+    json["version"] = 201.into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "midi_generators");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+    let wire = String::from_utf8(bytes).unwrap();
+    for (field, bad) in [
+        (r#""division":16"#, r#""division":0"#),
+        (r#""gate":70"#, r#""gate":200"#),
+        (r#""kind":"rail""#, r#""kind":"unknown""#),
+    ] {
+        let malformed = wire.replace(field, bad);
+        assert_ne!(malformed, wire);
+        assert!(crate::decode(malformed.as_bytes()).is_err());
+    }
+    editor
+        .execute(MidiCommand::BakeMidiGenerator { clip: session }.into())
+        .unwrap();
+    assert!(
+        !editor
+            .project()
+            .midi_source(session)
+            .unwrap()
+            .notes()
+            .is_empty()
+    );
+    let mut expected = reopened.snapshot();
+    expected.next_id = editor.project().next_identity();
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), expected);
+}

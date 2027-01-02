@@ -1641,6 +1641,7 @@ fn reordered_tracks_keep_project_order_and_deleted_arrangement_tail_uses_old_mix
                 playback_offset_raw: 0,
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                 pattern_mode: false,
+                generator: None,
                 pattern_lengths: Vec::new(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),

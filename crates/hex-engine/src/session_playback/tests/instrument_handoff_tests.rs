@@ -1060,6 +1060,7 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
                 playback_offset_raw: 0,
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                 pattern_mode: false,
+                generator: None,
                 pattern_lengths: Vec::new(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),
@@ -1102,6 +1103,7 @@ fn mutable_handoff_refuses_pre_cut_note_on_new_track_then_allows_cleared_retry()
                 source: MidiSourceSnapshot {
                     one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
                     pattern_mode: false,
+                    generator: None,
                     pattern_lengths: Vec::new(),
                     source_length_raw: 32 << 32,
                     source_start_raw: 0,

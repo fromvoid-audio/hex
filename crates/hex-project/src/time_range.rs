@@ -302,6 +302,7 @@ impl MidiFragment {
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             pattern_mode: self.pattern_mode,
+            generator: None,
             pattern_lengths: self.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,
@@ -427,6 +428,7 @@ impl Project {
                     continue;
                 }
                 let mut notes = Vec::new();
+                clip.require_baked()?;
                 let playback = clip.source_playback()?;
                 let (left, right) =
                     crate::midi::midi_overwrite_frame_bounds(self.tempo_map(), start, end)?;
