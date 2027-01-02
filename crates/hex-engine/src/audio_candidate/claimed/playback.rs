@@ -73,17 +73,17 @@ impl ClaimedAudioCandidateRuntime {
     }
     pub fn recording_start(
         &self,
-        grid: crate::LaunchQuantization,
+        start: impl Into<crate::session_playback::recording_clock::Start>,
         epoch: u64,
     ) -> Option<crate::session_playback::recording_clock::Boundary> {
-        self.current_playback()?.recording_start(grid, epoch)
+        self.current_playback()?.recording_start(start, epoch)
     }
     /// Transfer only on the current render owner, with the same sampler
     /// admission as an individual Console stop.
     pub fn transfer_recording_routes(
         &mut self,
         tracks: &[u64],
-        grid: crate::LaunchQuantization,
+        start: impl Into<crate::session_playback::recording_clock::Start>,
     ) -> Result<(), crate::PlaybackActionError> {
         let runtime = self
             .current_runtime_mut()
@@ -93,7 +93,7 @@ impl ClaimedAudioCandidateRuntime {
                 crate::SessionPlaybackError::InvalidCommand,
             ));
         }
-        runtime.playback.transfer_recording_routes(tracks, grid)
+        runtime.playback.transfer_recording_routes(tracks, start)
     }
     pub fn launch_boundary(
         &self,

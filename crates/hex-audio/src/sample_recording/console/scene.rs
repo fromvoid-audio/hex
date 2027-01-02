@@ -77,7 +77,7 @@ impl Control {
     pub(crate) fn prepare_scene(
         &mut self,
         scene: u64,
-        grid: LaunchQuantization,
+        start: impl Into<hex_engine::session_playback::recording_clock::Start>,
         epoch: u64,
         midi: Option<(Target, Replay)>,
         reader: &mut Reader,
@@ -150,7 +150,9 @@ impl Control {
             epoch,
             instrument.map(|_| UNSET),
         )?;
-        leader.admission.grid = Some(grid);
+        let start = start.into();
+        leader.admission.grid = Some(start.grid);
+        leader.admission.earliest = start.earliest;
         leader.admission.midi_id = instrument;
         leader.recording = Some(Arc::clone(&reader.state));
         if print == Some(leader.cell.track) {
@@ -159,7 +161,8 @@ impl Control {
         let mut others = Vec::with_capacity(tracks.len() - 1);
         for &track in &tracks[1..] {
             let mut audio = Take::new(self.rate, track, scene, generation, epoch, None)?;
-            audio.admission.grid = Some(grid);
+            audio.admission.grid = Some(start.grid);
+            audio.admission.earliest = start.earliest;
             if print == Some(track) {
                 audio.gains = reader.input_gains.clone();
             }

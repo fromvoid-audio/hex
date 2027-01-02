@@ -303,12 +303,12 @@ impl RuntimeRef<'_> {
     }
     pub(super) fn recording_start(
         &self,
-        grid: hex_engine::LaunchQuantization,
+        start: hex_engine::session_playback::recording_clock::Start,
         epoch: u64,
     ) -> Option<hex_engine::session_playback::recording_clock::Boundary> {
         match self {
-            Self::Ordinary(p) => p.recording_start(grid, epoch),
-            Self::Eligible(p) => p.recording_start(grid, epoch),
+            Self::Ordinary(p) => p.recording_start(start, epoch),
+            Self::Eligible(p) => p.recording_start(start, epoch),
         }
     }
     pub(super) fn launch_boundary(
@@ -667,11 +667,11 @@ impl RuntimeMut<'_> {
     pub(super) fn transfer_recording_routes(
         &mut self,
         tracks: &[u64],
-        grid: hex_engine::LaunchQuantization,
+        start: hex_engine::session_playback::recording_clock::Start,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
-            Self::Ordinary(p) => p.transfer_recording_routes(tracks, grid),
-            Self::Eligible(p) => p.transfer_recording_routes(tracks, grid),
+            Self::Ordinary(p) => p.transfer_recording_routes(tracks, start),
+            Self::Eligible(p) => p.transfer_recording_routes(tracks, start),
         }
     }
 
