@@ -554,9 +554,15 @@ fn a_track_added_during_a_jam_records_from_its_first_launch(cx: &mut TestAppCont
     let before = jam.project();
     jam.command(PlaybackCommand::Stop);
     jam.run_until("stopped", |seen| !seen.playing);
+    // The transport stopped at the callback. Placement completes on the worker.
+    pump(&jam.editor, &mut jam.visual);
     let after = jam.project();
     let [placed] = after.track(track).unwrap().midi_clips() else {
-        panic!("expected the new phrase");
+        panic!(
+            "expected the new phrase, got {} clips · {}",
+            after.track(track).unwrap().midi_clips().len(),
+            jam.status()
+        );
     };
     assert_eq!(placed.name(), "Riff B");
     assert_eq!(placed.start(), BeatTime::from_quarters(2).unwrap());
@@ -565,6 +571,10 @@ fn a_track_added_during_a_jam_records_from_its_first_launch(cx: &mut TestAppCont
         assert!(view.enqueue(Request::Undo));
     });
     pump(&jam.editor, &mut jam.visual);
-    assert_eq!(jam.project(), before);
+    // Undo restores the content without recycling the recorded clip IDs.
+    let mut expected = before.snapshot();
+    expected.next_id = after.next_identity();
+    assert!(expected.next_id > before.next_identity());
+    assert_eq!(jam.project().snapshot(), expected);
     jam.close();
 }
