@@ -631,6 +631,74 @@ impl Readings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn report_click_acknowledges_only_the_rendered_deadline_count(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, VisualTestContext};
+        let track = hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "keys".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::test_instrument_state().unwrap(),
+        };
+        let fixture = crate::editor::worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![hex_project::Command::from(track)],
+            false,
+            true,
+        );
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let editor = &fixture.editor;
+        editor.update(&mut visual, |view, cx| {
+            view.mode = EditorMode::Session;
+            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+            view.toggle_track_arm(track, view.project_generation, false);
+            view.tick_console_health(cx);
+            let status = view.audio_status().unwrap();
+            status
+                .deadline_misses
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+            view.recording.health.sampled = None;
+            view.tick_console_health(cx);
+            assert!(
+                view.recording
+                    .health
+                    .badge
+                    .as_ref()
+                    .unwrap()
+                    .overload
+                    .is_some()
+            );
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for again in [true, false] {
+            if again {
+                editor.read_with(&visual, |view, _| {
+                    view.audio_status()
+                        .unwrap()
+                        .deadline_misses
+                        .fetch_add(1, std::sync::atomic::Ordering::Release);
+                });
+            }
+            let at = visual.debug_bounds("console-recording-headroom").unwrap();
+            visual.simulate_click(at.center(), Modifiers::default());
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(
+                    view.recording
+                        .health
+                        .badge
+                        .as_ref()
+                        .unwrap()
+                        .overload
+                        .is_some(),
+                    again
+                );
+            });
+        }
+    }
     fn ready() -> Readings {
         Readings {
             rate: 48000,
