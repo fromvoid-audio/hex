@@ -72,8 +72,8 @@ impl Callback {
                 .capture
                 .sample_recording()
                 .console_take()
-                .and_then(|take| take.pending_grid())
-                .map(|grid| playback.recording_start(grid, epoch));
+                .and_then(|take| take.pending_start())
+                .map(|start| (start, playback.recording_start(start, epoch)));
             let print_ready = plan.is_none()
                 || self
                     .capture
@@ -91,7 +91,7 @@ impl Callback {
                 .and_then(|take| take.successor())
                 .map(|next| {
                     let projection = playback
-                        .recording_start(next.grid, epoch)
+                        .recording_start(next.grid.into(), epoch)
                         .map(|at| (at.frame, at.beat.raw()));
                     let source = next.source_track();
                     let ready = (0..playback.session_route_count()).any(|i| {
@@ -121,14 +121,14 @@ impl Callback {
                     midi_id,
                     projection,
                     ready,
-                    |track, grid| transfer(&[track], grid),
+                    |track, grid| transfer(&[track], grid.into()),
                 )
             {
                 self.capture
                     .sample_recording()
                     .replace_console_at(track, at);
             }
-            if let Some(projection) = plan {
+            if let Some((start, projection)) = plan {
                 let captures_audio = self
                     .capture
                     .sample_recording()
@@ -140,7 +140,7 @@ impl Callback {
                         capture_offset..capture_offset + output.len(),
                         midi_id,
                         |_| projection.map(|at| (at.frame, at.beat.raw())),
-                        transfer,
+                        |tracks, _| transfer(tracks, start),
                     );
                 if !ready {
                     if midi_id.is_some() {
