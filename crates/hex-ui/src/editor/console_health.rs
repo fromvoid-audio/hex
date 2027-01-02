@@ -20,6 +20,7 @@ pub(super) struct Health {
     sampled: Option<Instant>,
     logged: Option<Instant>,
     last: Option<Counters>,
+    output_baseline: Option<Counters>,
     pub(super) badge: Option<Badge>,
 }
 
@@ -28,6 +29,7 @@ pub(super) struct Badge {
     pub(super) label: String,
     pub(super) detail: String,
     pub(super) warning: bool,
+    pub(super) overload: Option<OutputWarning>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -78,6 +80,39 @@ struct Counters {
     clock: u64,
     starved: u64,
     refused: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct OutputWarning {
+    output: u64,
+    deadline: u64,
+    xruns: u64,
+}
+
+impl Health {
+    // Fault deltas stay visible across samples until this particular output
+    // and counter pair is acknowledged. Other diagnostics retain their cadence.
+    fn observe(&mut self, r: &Readings) -> Badge {
+        let c = r.counters;
+        let old = self.last.replace(c);
+        let baseline = self
+            .output_baseline
+            .filter(|b| b.output == c.output && b.deadline <= c.deadline && b.xruns <= c.xruns)
+            .unwrap_or(c);
+        self.output_baseline = Some(baseline);
+        r.badge(old.map(|prev| Counters {
+            deadline: baseline.deadline,
+            xruns: baseline.xruns,
+            ..prev
+        }))
+    }
+
+    pub(super) fn acknowledge(&mut self, shown: Option<OutputWarning>) {
+        if shown.is_some() && self.badge.as_ref().and_then(|b| b.overload) == shown {
+            self.output_baseline = self.last;
+            self.sampled = None;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -259,7 +294,7 @@ impl EditorView {
             .detach();
         }
         let old = self.recording.health.last;
-        let badge = r.badge(old);
+        let badge = self.recording.health.observe(&r);
         let changed = self.recording.health.badge.as_ref() != Some(&badge);
         if old != Some(r.counters)
             || changed
@@ -276,7 +311,6 @@ impl EditorView {
             self.recording.health.logged = Some(now);
         }
         let health = &mut self.recording.health;
-        health.last = Some(r.counters);
         health.badge = Some(badge);
         changed
     }
@@ -393,13 +427,29 @@ impl Readings {
             }
         }
         if room.free_loops == 0
-            || room.free_cells == 0
             || (room.current.is_none() && room.free_loops < self.audio + self.midi)
         {
             return Some((
                 "loop bank full",
                 "let pending clips finish saving before the next take",
             ));
+        }
+        if !room.multi_track && room.free_cells == 0 {
+            return Some((
+                "sequence full",
+                "finish the current take before recording another cell",
+            ));
+        }
+        if room.current.is_none() {
+            if self.midi > 1 {
+                return Some(("check scene", "arm one instrument for a scene recording"));
+            }
+            if self.audio.saturating_sub(self.physical) > 1 {
+                return Some(("check scene", "arm one routed print for a scene recording"));
+            }
+            if self.physical > hex_audio::input_capture::MAX_INPUT_PAIRS {
+                return Some(("check scene", "arm up to four stereo interface tracks"));
+            }
         }
         if self.midi > 0
             && (self.notes_left <= 256
@@ -412,12 +462,6 @@ impl Readings {
                 "finish the current clip before the note buffer fills",
             ));
         }
-        if c.deadline > old.deadline || c.xruns > old.xruns {
-            return Some((
-                "output overload",
-                "reduce processing or increase the audio buffer",
-            ));
-        }
         if c.refused != old.refused && c.refused.is_some() {
             return Some(("command refused", "check playback and retry the launch"));
         }
@@ -425,6 +469,19 @@ impl Readings {
     }
 
     fn badge(&self, previous: Option<Counters>) -> Badge {
+        let c = self.counters;
+        let overload = c
+            .output
+            .filter(|_| {
+                previous.is_some_and(|old| {
+                    old.output == c.output && (c.deadline > old.deadline || c.xruns > old.xruns)
+                })
+            })
+            .map(|output| OutputWarning {
+                output,
+                deadline: c.deadline,
+                xruns: c.xruns,
+            });
         let problem = self.problem(previous);
         let room = self.room;
         let seconds = room
@@ -432,7 +489,13 @@ impl Readings {
             .and_then(|frames| frames.checked_div(self.rate.into()));
         let loops = room.map_or(0, |r| r.free_loops);
         let label = if let Some((label, _)) = problem {
-            label.to_owned()
+            if overload.is_some() {
+                format!("output overload · {label}")
+            } else {
+                label.to_owned()
+            }
+        } else if overload.is_some() {
+            "output overload".to_owned()
         } else if let Some(seconds) = seconds {
             format!("{seconds}s left")
         } else if self.midi > 0 && room.is_some_and(|r| r.current.is_some()) {
@@ -443,11 +506,17 @@ impl Readings {
         let mut detail = problem
             .map(|(_, detail)| format!("{detail} · "))
             .unwrap_or_default();
-        let _ = write!(
-            detail,
-            "{loops} free loops · {} more cells",
-            room.map_or(0, |r| r.free_cells)
-        );
+        if overload.is_some() {
+            detail.push_str("reduce processing or increase the audio buffer · ");
+        }
+        let _ = write!(detail, "{loops} free loops");
+        if let Some(room) = room {
+            if room.multi_track {
+                detail.push_str(" · finish the scene before switching cells");
+            } else {
+                let _ = write!(detail, " · {} more cells", room.free_cells);
+            }
+        }
         if self.physical > 0 && self.audio + self.midi >= 2 {
             let _ = write!(
                 detail,
@@ -471,11 +540,16 @@ impl Readings {
                 need.div_ceil(1 << 20)
             );
         }
-        detail.push_str(" · click to copy performance report");
+        detail.push_str(if overload.is_some() {
+            " · click to copy performance report and clear overload"
+        } else {
+            " · click to copy performance report"
+        });
         Badge {
             label,
             detail,
-            warning: problem.is_some() || seconds.is_some_and(|s| s <= 5),
+            warning: overload.is_some() || problem.is_some() || seconds.is_some_and(|s| s <= 5),
+            overload,
         }
     }
 
@@ -569,6 +643,7 @@ mod tests {
                 current: None,
                 confirmed_cells: 0,
                 queued: false,
+                multi_track: false,
                 free_cells: 16,
                 remaining_audio_frames: None,
                 writer: None,
@@ -576,6 +651,87 @@ mod tests {
             notes_left: hex_audio::midi_recording::MAX_TAKE_NOTES,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn multi_track_without_a_successor_is_not_a_full_bank() {
+        let mut r = ready();
+        r.audio = 1;
+        r.midi = 1;
+        let room = r.room.as_mut().unwrap();
+        room.current = Some(hex_engine::session_playback::RecordedCell {
+            serial: 1,
+            track: 1,
+            scene: 1,
+        });
+        room.confirmed_cells = 1;
+        room.multi_track = true;
+        room.free_cells = 0;
+        room.free_loops = 14;
+        let badge = r.badge(None);
+        assert!(!badge.warning, "{}", badge.label);
+        assert!(badge.detail.contains("14 free loops"));
+        assert!(!badge.detail.contains("0 more cells"));
+        r.room.as_mut().unwrap().free_loops = 0;
+        assert_eq!(r.badge(None).label, "loop bank full");
+    }
+
+    #[test]
+    fn unsupported_combinations_have_scene_specific_advice() {
+        for (midi, audio, physical, advice) in [
+            (2, 0, 0, "one instrument"),
+            (0, 2, 0, "one routed print"),
+            (0, 5, 5, "four stereo"),
+        ] {
+            let mut r = ready();
+            r.midi = midi;
+            r.audio = audio;
+            r.physical = physical;
+            r.space = Some(Availability {
+                free: r.required(),
+                input_ready: true,
+            });
+            let badge = r.badge(None);
+            assert_eq!(badge.label, "check scene");
+            assert!(badge.detail.contains(advice));
+        }
+    }
+
+    #[test]
+    fn a_missed_deadline_remains_visible_alongside_a_capacity_warning() {
+        let mut r = ready();
+        let old = r.counters;
+        r.counters.deadline += 1;
+        r.room.as_mut().unwrap().free_loops = 0;
+        let badge = r.badge(Some(old));
+        assert!(badge.label.contains("loop bank full"));
+        assert!(badge.label.contains("output overload"));
+        assert!(badge.detail.contains("increase the audio buffer"));
+    }
+
+    #[test]
+    fn only_a_current_report_click_or_a_new_output_resets_overload() {
+        let mut r = ready();
+        let mut health = Health::default();
+        assert!(!health.observe(&r).warning);
+        r.room.as_mut().unwrap().free_loops = 0;
+        r.counters.deadline += 1;
+        let first = health.observe(&r);
+        assert!(first.label.contains("output overload"));
+        r.room.as_mut().unwrap().free_loops = 3;
+        assert_eq!(health.observe(&r).label, "output overload");
+        r.counters.xruns += 1;
+        let next = health.observe(&r);
+        let shown = next.overload;
+        health.badge = Some(next);
+        health.acknowledge(first.overload);
+        assert!(health.observe(&r).warning);
+        health.acknowledge(shown);
+        assert!(!health.observe(&r).warning);
+        r.counters.xruns += 1;
+        assert!(health.observe(&r).warning);
+        r.counters.output = Some(2);
+        assert!(!health.observe(&r).warning);
     }
 
     #[test]
@@ -615,6 +771,9 @@ mod tests {
         r.physical = 0;
         assert_eq!(r.badge(None).label, "low space");
         r.space.as_mut().unwrap().free = r.required();
+        assert_eq!(r.badge(None).label, "check scene");
+        r.physical = 1;
+        r.space.as_mut().unwrap().input_ready = true;
         assert!(!r.badge(None).warning);
         r.space.as_mut().unwrap().free = None;
         assert_eq!(r.badge(None).label, "check folder");
