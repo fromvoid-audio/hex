@@ -372,6 +372,17 @@ impl Playback {
                         keyboard.priority_stop(clock);
                     }
                 }
+            } else if !self.playing()
+                && matches!(
+                    action,
+                    PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { .. })
+                )
+                && let Some(runtime) = self.runtime.session_mut()
+                && runtime.has_recording_monitor()
+            {
+                // Starting at the cursor must not revoke the already prepared
+                // live route. No active take survives a seek, restart or Stop.
+                runtime.cancel_current_sampler_keyboard();
             } else {
                 self.cancel_computer_keyboard();
             }
