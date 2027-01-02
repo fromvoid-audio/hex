@@ -3,6 +3,31 @@
 use super::*;
 
 impl EditorView {
+    /// The device can confirm a cut before the next editor poll. Only remove
+    /// the request when we win the same cancellation as a second cell press.
+    pub(in crate::editor) fn cancel_queued_recording(&mut self, track: Option<TrackId>) -> bool {
+        for pending in [
+            &mut self.midi_editor.recorder.next_cell,
+            &mut self.recording.audio.next_cell,
+        ] {
+            let Some(((destination, _), cut)) = pending.as_ref() else {
+                continue;
+            };
+            if track.is_some_and(|id| id != *destination) {
+                continue;
+            }
+            if cut.cancel() {
+                *pending = None;
+                self.error = None;
+                self.status = "recording".into();
+            }
+            // A consumed request still belongs to this take. Let the next
+            // normal poll collect it, including its previous file window.
+            return true;
+        }
+        false
+    }
+
     pub(super) fn queue_next_recording_cell(&mut self, track: TrackId, scene: SceneId) -> bool {
         if self.session_grid.cell_recording.is_some() {
             return false;

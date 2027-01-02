@@ -11,6 +11,12 @@ impl EditorView {
         command: hex_engine::SessionPlaybackCommand,
         revision: u64,
     ) {
+        let recording_destination = match command {
+            hex_engine::SessionPlaybackCommand::CancelPending { track } => {
+                self.cancel_queued_recording(track)
+            }
+            _ => false,
+        };
         self.settings.playback.pending = None;
         let Some(audio) = self.audio.as_ref() else {
             self.error = Some("session playback requires an audio output".into());
@@ -18,7 +24,7 @@ impl EditorView {
         };
         // Stop and Cancel also address the take before its project edit is
         // published. Keep the route command for other clips in the same grid.
-        let take_action = audio.control.request_console_action(command);
+        let take_action = audio.control.request_console_action(command) || recording_destination;
         if self.audio_pub.recovery.generation().is_some()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.persistence.opening_project
