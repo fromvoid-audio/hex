@@ -155,9 +155,14 @@ pub(in crate::service) fn failed_lane_for_test(
             session,
             None,
             scope.context(),
-            (scope, source, scope.context()),
-            outcome,
-            &Default::default()
+            SealedGesture {
+                scope,
+                source,
+                bound_context: scope.context(),
+                curve: Default::default(),
+                defer: false
+            },
+            outcome
         )
         .is_err()
     );
@@ -229,9 +234,14 @@ fn failed_lane_retains_original_custody_through_copy_refusal_and_retry() {
             &session,
             None,
             scope.context(),
-            (scope, source, scope.context()),
-            outcome,
-            &Default::default()
+            SealedGesture {
+                scope,
+                source,
+                bound_context: scope.context(),
+                curve: Default::default(),
+                defer: false
+            },
+            outcome
         )
         .is_err()
     );
@@ -756,12 +766,22 @@ fn group_delivery_seals_through_the_same_lane_and_never_offers_half_an_edit() {
 
 #[test]
 fn deferred_poll_queues_multiple_native_touches_and_commits_in_order() {
+    check_deferred_touches(None);
+}
+
+#[test]
+fn repeated_deferred_touches_preserve_earlier_automation() {
+    check_deferred_touches(Some(48_000));
+    check_deferred_touches(Some(12_000));
+}
+
+fn check_deferred_touches(repeat_at: Option<u64>) {
     use hex_engine::{NativeParameterApplication, NativeTransientOperation, NativeTransientValue};
     use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, HostGain};
     use hex_project::Command;
 
     let files = Files(std::env::temp_dir().join(format!(
-        "hex-deferred-native-touches-{}",
+        "hex-deferred-native-touches-{repeat_at:?}-{}",
         std::process::id()
     )));
     let _ = std::fs::remove_dir_all(&files.0);
@@ -818,169 +838,155 @@ fn deferred_poll_queues_multiple_native_touches_and_commits_in_order() {
         target: scope.target,
         section_loop: None,
     };
-    let scope1 = make_scope(input_gain, 1);
-    let scope2 = make_scope(output_gain, 2);
+
+    let second = if repeat_at.is_some() {
+        input_gain
+    } else {
+        output_gain
+    };
+    let scopes = [make_scope(input_gain, 1), make_scope(second, 2)];
     let mut lane = Lane::default();
-
-    // First touch seals with PollDeferred: frees active slot without mutating session.
-    lane.begin(&session, None, scope1, make_source(scope1), &files.0)
-        .unwrap();
-    let app1 = NativeParameterApplication {
-        identity: input_gain.identity(),
-        operation: NativeTransientOperation::Set(NativeTransientValue::HostInputGain(
-            HostGain::from_db(-6.0).unwrap(),
-        )),
-        arrangement_frame: 0,
-        performance_frame: 0,
-        loop_pass: 0,
-        remaining_latency_frames: 0,
-    };
-    let end1 = NativeParameterApplication {
-        identity: input_gain.identity(),
-        operation: NativeTransientOperation::Clear(DeviceAutomationTarget::HostInputGain),
-        arrangement_frame: 24_000,
-        performance_frame: 24_000,
-        loop_pass: 0,
-        remaining_latency_frames: 0,
-    };
-    lane.receive(
-        &session,
-        None,
-        base_context,
-        scope1,
-        &DeviceAutomationTakeAction::Append(Arc::from([(1, app1)])),
-    )
-    .unwrap();
-    lane.receive(
-        &session,
-        None,
-        base_context,
-        scope1,
-        &DeviceAutomationTakeAction::Finish(end1),
-    )
-    .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(1);
-    loop {
-        match lane
-            .receive(
-                &session,
-                None,
-                base_context,
-                scope1,
-                &DeviceAutomationTakeAction::PollDeferred,
-            )
-            .unwrap()
-        {
-            Step::Progress(DeviceAutomationTakeProgress::Pending) => {
-                assert!(Instant::now() < deadline);
-                std::thread::yield_now();
-            }
-            Step::Progress(DeviceAutomationTakeProgress::Deferred) => break,
-            _ => panic!("expected Deferred progress for touch 1"),
-        }
-    }
-    assert!(
-        !lane.busy(),
-        "deferred touch must free active slot for next touch"
-    );
-    assert!(
-        !lane.close_safe(),
-        "deferred commit must block close until flushed"
-    );
-    assert_eq!(session.project(), &original_project);
-
-    // Second touch begins immediately while first is deferred.
-    lane.begin(&session, None, scope2, make_source(scope2), &files.0)
-        .unwrap();
-    let app2 = NativeParameterApplication {
-        identity: output_gain.identity(),
-        operation: NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(
-            HostGain::from_db(-3.0).unwrap(),
-        )),
-        arrangement_frame: 24_000,
-        performance_frame: 24_000,
-        loop_pass: 0,
-        remaining_latency_frames: 0,
-    };
-    let end2 = NativeParameterApplication {
-        identity: output_gain.identity(),
-        operation: NativeTransientOperation::Clear(DeviceAutomationTarget::HostOutputGain),
-        arrangement_frame: 48_000,
-        performance_frame: 48_000,
-        loop_pass: 0,
-        remaining_latency_frames: 0,
-    };
-    lane.receive(
-        &session,
-        None,
-        base_context,
-        scope2,
-        &DeviceAutomationTakeAction::Append(Arc::from([(1, app2)])),
-    )
-    .unwrap();
-    lane.receive(
-        &session,
-        None,
-        base_context,
-        scope2,
-        &DeviceAutomationTakeAction::Finish(end2),
-    )
-    .unwrap();
-    loop {
-        match lane
-            .receive(
-                &session,
-                None,
-                base_context,
-                scope2,
-                &DeviceAutomationTakeAction::PollDeferred,
-            )
-            .unwrap()
-        {
-            Step::Progress(DeviceAutomationTakeProgress::Pending) => {
-                assert!(Instant::now() < deadline);
-                std::thread::yield_now();
-            }
-            Step::Progress(DeviceAutomationTakeProgress::Deferred) => break,
-            _ => panic!("expected Deferred progress for touch 2"),
-        }
-    }
-
-    // Flush both deferred takes in FIFO order after recording stops.
-    let Step::Commit(cmd1, _) = lane
-        .receive(
+    let later = HostGain::from_db(-3.0).unwrap();
+    let start2 = repeat_at.unwrap_or(24_000);
+    for (scope, target, start, value) in [
+        (
+            scopes[0],
+            input_gain,
+            0,
+            NativeTransientValue::HostInputGain(HostGain::from_db(-6.0).unwrap()),
+        ),
+        (
+            scopes[1],
+            second,
+            start2,
+            if repeat_at.is_some() {
+                NativeTransientValue::HostInputGain(later)
+            } else {
+                NativeTransientValue::HostOutputGain(later)
+            },
+        ),
+    ] {
+        lane.begin(&session, None, scope, make_source(scope), &files.0)
+            .unwrap();
+        let app = NativeParameterApplication {
+            identity: target.identity(),
+            operation: NativeTransientOperation::Set(value),
+            arrangement_frame: start,
+            performance_frame: start,
+            loop_pass: 0,
+            remaining_latency_frames: 0,
+        };
+        let end = NativeParameterApplication {
+            identity: target.identity(),
+            operation: NativeTransientOperation::Clear(target.target()),
+            arrangement_frame: start + 24_000,
+            performance_frame: start + 24_000,
+            loop_pass: 0,
+            remaining_latency_frames: 0,
+        };
+        lane.receive(
             &session,
             None,
             base_context,
-            scope1,
-            &DeviceAutomationTakeAction::CommitDeferred,
+            scope,
+            &DeviceAutomationTakeAction::Append(Arc::from([(1, app)])),
         )
-        .unwrap()
-    else {
-        panic!("expected Commit for first deferred take");
-    };
-    session.editor.execute(*cmd1).unwrap();
-    let next_context = AudioSourceContext {
-        project_generation: base_context.project_generation,
-        editor_revision: base_context.editor_revision + 1,
-    };
-    let Step::Commit(cmd2, _) = lane
-        .receive(
+        .unwrap();
+        lane.receive(
             &session,
             None,
-            next_context,
-            scope2,
-            &DeviceAutomationTakeAction::CommitDeferred,
+            base_context,
+            scope,
+            &DeviceAutomationTakeAction::Finish(end),
         )
-        .unwrap()
-    else {
-        panic!("expected Commit for second deferred take");
-    };
-    session.editor.execute(*cmd2).unwrap();
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match lane
+                .receive(
+                    &session,
+                    None,
+                    base_context,
+                    scope,
+                    &DeviceAutomationTakeAction::PollDeferred,
+                )
+                .unwrap()
+            {
+                Step::Progress(DeviceAutomationTakeProgress::Pending) => {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+                Step::Progress(DeviceAutomationTakeProgress::Deferred) => break,
+                _ => panic!("expected Deferred progress"),
+            }
+        }
+
+        assert!(!lane.busy(), "deferred touch must free the active slot");
+        assert!(!lane.close_safe(), "pending drafts must block close");
+        assert_eq!(session.project(), &original_project);
+    }
+    let mut first = None;
+    let map = original_project.tempo_map();
+    for (i, scope) in scopes.into_iter().enumerate() {
+        let context = AudioSourceContext {
+            editor_revision: base_context.editor_revision + i as u64,
+            ..base_context
+        };
+        let Step::Commit(cmd, _) = lane
+            .receive(
+                &session,
+                None,
+                context,
+                scope,
+                &DeviceAutomationTakeAction::CommitDeferred,
+            )
+            .unwrap()
+        else {
+            panic!("expected deferred commit")
+        };
+        session.editor.execute(*cmd).unwrap();
+        let authored = session
+            .project()
+            .device(device)
+            .unwrap()
+            .automation_target(DeviceAutomationTarget::HostInputGain)
+            .unwrap();
+        let at = |frame| {
+            authored
+                .value_at(map.frame_to_beat(frame).unwrap())
+                .unwrap()
+        };
+        if let Some(early) = first {
+            assert_eq!(
+                early,
+                at(6_000),
+                "a later touch must preserve earlier movement"
+            );
+            if let Some(start) = repeat_at {
+                assert_ne!(early, at(start + 3_000));
+                assert_eq!(at(start + 3_000), at(start + 21_000));
+                assert_ne!(at(start + 3_000), at(start + 30_000));
+                if start > 24_000 {
+                    assert_eq!(at(36_000), at(start + 30_000));
+                    assert_ne!(early, at(36_000));
+                }
+            }
+        } else {
+            first = Some(at(6_000));
+        }
+    }
     assert!(lane.close_safe());
+    let committed = session.project().clone();
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(&committed).unwrap()).unwrap(),
+        committed
+    );
     assert!(session.editor.undo());
     assert!(session.editor.undo());
     assert_eq!(session.project(), &original_project);
+    assert!(session.editor.redo());
+    assert!(session.editor.redo());
+    assert_eq!(session.project(), &committed);
 }
 
 #[test]
@@ -996,11 +1002,11 @@ fn interrupt_if_source_changed_clears_stale_failed_and_reports_retained_deferred
     let path = files.0.join("deferred-take.draft");
     lane.deferred.push_back(DeferredCommit {
         scope,
-        command: Box::new(hex_project::Command::from(
+        edit: TakeEdit::Splice(Box::new(hex_project::Command::from(
             hex_project::TrackCommand::AddTrack {
                 name: "deferred".into(),
             },
-        )),
+        ))),
         path: path.clone(),
     });
     assert!(!lane.close_safe());
