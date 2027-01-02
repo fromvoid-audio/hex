@@ -16,6 +16,7 @@ mod input_menu;
 mod loop_switch;
 mod paused_input;
 mod recording_lifecycle;
+mod recovery;
 pub(super) mod routed;
 mod sequence;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -118,6 +119,7 @@ struct Preview {
 
 #[derive(Default)]
 pub(super) struct Recorder {
+    recovery: recovery::Recovery,
     sequence: sequence::Sequence,
     pub(super) next_cell: Option<(
         (hex_project::TrackId, hex_project::SceneId),
