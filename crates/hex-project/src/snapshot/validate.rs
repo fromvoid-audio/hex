@@ -69,6 +69,9 @@ impl Project {
             let source = &clip.source;
             let source_length = source.content.source_length;
             crate::midi::validate_clip(clip.start, clip.length)?;
+            if let Some(g) = source.generator() {
+                g.validate(source_length)?;
+            }
             crate::midi::validate_source_boundary(
                 source_length,
                 source.source_start,
@@ -554,6 +557,9 @@ impl Project {
                     }
                     let source = &clip.source;
                     let source_length = source.content.source_length;
+                    if let Some(g) = source.generator() {
+                        g.validate(source_length)?;
+                    }
                     crate::midi::validate_source_boundary(
                         source_length,
                         source.source_start,

@@ -36,6 +36,7 @@ impl MidiSource {
             });
         }
         Ok(Self {
+            generator: self.generator.clone(),
             pattern_lengths: self.pattern_lengths.clone(),
             content: Arc::new(MidiContent {
                 source_length: self.source_length,

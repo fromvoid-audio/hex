@@ -827,6 +827,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "midi_generators",
+        crate::MIDI_GENERATOR_SCHEMA_VERSION,
+        "older schema cannot save live midi generators",
+        super::capabilities::contains_midi_generators,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 202 cannot carry midi generators",
+        },
+    ),
+    SchemaFeature::manifest(
         "midi_pattern_lengths",
         crate::MIDI_PATTERN_LENGTHS_SCHEMA_VERSION,
         "older schema cannot save midi pattern lengths",

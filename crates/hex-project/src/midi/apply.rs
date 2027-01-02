@@ -459,6 +459,29 @@ pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Creat
             remove,
             insert,
         } => crate::midi_batch::edit_with_source_extent(project, clip, remove, insert),
+        MidiCommand::SetMidiGenerator { clip, generator } => {
+            let source = project.midi_source_mut(clip)?;
+            if let Some(g) = &generator {
+                g.validate(source.source_length())?;
+            }
+            source.generator = generator.map(Arc::new);
+            Ok(Created::None)
+        }
+        MidiCommand::BakeMidiGenerator { clip } => {
+            if project.clip_alias(clip).is_some() {
+                return Err(Invalid("make the clip unique before baking midi"));
+            }
+            let source = project
+                .midi_source(clip)
+                .ok_or(Invalid("midi clip no longer exists"))?;
+            let notes = source.generated_notes()?;
+            if notes.is_empty() {
+                return Err(Invalid("the generator has no notes to bake"));
+            }
+            let created = crate::midi_batch::edit(project, clip, Vec::new(), notes)?;
+            project.midi_source_mut(clip)?.generator = None;
+            Ok(created)
+        }
         MidiCommand::SetMidiPatternMode { clip, enabled } => {
             project.midi_source_mut(clip)?.pattern_mode = enabled;
             Ok(Created::None)

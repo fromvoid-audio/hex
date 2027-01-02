@@ -149,6 +149,7 @@ pub struct MidiSourceSnapshot {
     /// Selected nonrepeating audible end; notes beyond it remain authored metadata.
     pub one_shot_boundary: crate::MidiOneShotBoundary,
     pub pattern_mode: bool,
+    pub generator: Option<crate::generator::Generator>,
     pub pattern_lengths: Vec<(u8, u16)>,
     pub source_length_raw: u64,
     pub source_start_raw: u64,
@@ -293,6 +294,7 @@ pub struct MidiClipSnapshot {
     /// Selected nonrepeating audible end; notes beyond it remain authored metadata.
     pub one_shot_boundary: crate::MidiOneShotBoundary,
     pub pattern_mode: bool,
+    pub generator: Option<crate::generator::Generator>,
     pub pattern_lengths: Vec<(u8, u16)>,
     pub volume: crate::MidiClipVolume,
     pub name: String,

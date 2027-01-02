@@ -1639,3 +1639,46 @@ fn arranger_scene_alias_shares_notes_and_undo_restores_the_independent_copy() {
         *project
     );
 }
+
+#[test]
+fn generator_is_local_and_baking_requires_a_unique_clip() {
+    use crate::{
+        ClipCommand, MidiCommand,
+        generator::{Generator, Kind},
+    };
+    let (mut editor, _, original) = midi();
+    let clip = duplicate(&mut editor, original);
+    editor
+        .execute(
+            MidiCommand::SetMidiGenerator {
+                clip,
+                generator: Some(Generator::new(Kind::Rail)),
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    assert!(before.midi_source(original).unwrap().generator().is_none());
+    assert!(
+        editor
+            .execute(MidiCommand::BakeMidiGenerator { clip }.into())
+            .is_err()
+    );
+    assert_eq!(editor.project(), &before);
+    editor
+        .execute(ClipCommand::MakeClipsUnique(vec![clip]).into())
+        .unwrap();
+    editor
+        .execute(MidiCommand::BakeMidiGenerator { clip }.into())
+        .unwrap();
+    assert!(editor.project().midi_source(clip).unwrap().notes().len() > 1);
+    assert_eq!(
+        editor
+            .project()
+            .midi_source(original)
+            .unwrap()
+            .notes()
+            .len(),
+        1
+    );
+}
