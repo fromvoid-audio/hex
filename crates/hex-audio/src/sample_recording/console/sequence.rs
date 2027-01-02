@@ -298,6 +298,8 @@ pub struct ConsoleCapacity {
     pub current: Option<RecordedCell>,
     pub confirmed_cells: usize,
     pub queued: bool,
+    /// Independent cell changes are unavailable during a scene take.
+    pub multi_track: bool,
     pub free_cells: usize,
     pub remaining_audio_frames: Option<u64>,
     pub writer: Option<ConsoleWriterStatus>,
@@ -310,6 +312,7 @@ impl Control {
             current: None,
             confirmed_cells: 0,
             queued: false,
+            multi_track: false,
             free_cells: SLOTS + 1,
             remaining_audio_frames: None,
             writer: None,
@@ -335,7 +338,8 @@ impl Control {
                 .get(count)
                 .is_some_and(|s| s.request.load(Acquire) != 0);
         capacity.free_cells = SLOTS + 1 - capacity.confirmed_cells - usize::from(capacity.queued);
-        if !take.additional.is_empty() {
+        capacity.multi_track = !take.additional.is_empty();
+        if capacity.multi_track {
             capacity.free_cells = 0;
         }
         if let Some(take) = take.audio_lane() {

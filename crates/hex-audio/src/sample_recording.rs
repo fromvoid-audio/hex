@@ -913,11 +913,12 @@ impl Callback {
                 }
                 if active.print_main_latency > 0
                     && let Some(length) = take.length()
+                    && active.captured.saturating_add(captured as u64)
+                        > length.saturating_sub(u64::from(active.print_main_latency))
+                    && let Some(bundle) = self.console.active.as_ref()
                 {
-                    // After the final in-window sample reaches the tap, the
-                    // instrument can already be playing the next loop. Keep
-                    // the grid length without printing those attacks twice.
-                    let end = length.saturating_sub(u64::from(active.print_main_latency));
+                    let end = length
+                        .saturating_sub(bundle.source.print_overlap(active.print_main_latency));
                     let keep = end.saturating_sub(active.captured).min(captured as u64) as usize;
                     if keep < captured {
                         // Only the instrument's sole routed layer is paired.

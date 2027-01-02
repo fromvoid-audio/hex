@@ -5,6 +5,21 @@ use super::*;
 use crate::midi_recording::Target;
 
 impl Source {
+    /// Only the part of the final latency interval at or after a new
+    /// replay attack can contain the next pass. Preserve the preceding tail.
+    pub(in crate::sample_recording) fn print_overlap(&self, latency: u32) -> u64 {
+        use hex_engine::session_playback::RecordedTrackSource;
+        let Some(plan) = self.midi_loop() else {
+            return 0;
+        };
+        let latency = u64::from(latency);
+        match plan.first_attack_frame() {
+            Ok(Some(at)) => latency.saturating_sub(at.saturating_sub(plan.launch_frame)),
+            Ok(None) => 0,
+            Err(_) => latency,
+        }
+    }
+
     pub(super) fn lanes(&self) -> impl Iterator<Item = &Source> {
         std::iter::once(self).chain(self.take.additional.iter())
     }
@@ -286,6 +301,9 @@ mod tests {
             .prepare_scene(4, grid, 8, None, &mut reader, &[2, 1, 7, 5])
             .unwrap();
         assert_eq!(cells.len(), 4);
+        let room = control.console_capacity(0);
+        assert!(room.multi_track);
+        assert_eq!((room.free_loops, room.free_cells), (12, 0));
         assert_eq!(reader.scene_inputs.len(), 4);
         assert!(reader.ready());
         for at in [8, 12] {

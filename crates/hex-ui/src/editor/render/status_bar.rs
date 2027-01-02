@@ -485,6 +485,7 @@ impl EditorView {
             }
         }
         if let Some(badge) = self.recording.health.badge.as_ref() {
+            let shown = badge.overload;
             let role = if badge.warning {
                 theme::PaletteRole::Warning
             } else {
@@ -498,7 +499,13 @@ impl EditorView {
                     badge.detail.clone(),
                 )
                 .cursor_pointer()
-                .on_click(cx.listener(|view, _, _, cx| view.copy_performance_report(cx))),
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.copy_performance_report(cx);
+                    view.recording.health.acknowledge(shown);
+                    if view.tick_console_health(cx) {
+                        cx.notify();
+                    }
+                })),
             );
         }
         if let Some(disk_alert) = disk_overload_slot(
