@@ -291,6 +291,11 @@ impl<const N: usize> Resolved<N> {
     pub fn is_constant_block(&self) -> bool {
         self.constant_block
     }
+    /// Every admitted lane is provably absent for the whole block.
+    #[inline]
+    pub(crate) fn has_no_overrides(&self) -> bool {
+        self.constant_block && self.sampled[..self.len].iter().all(Option::is_none)
+    }
     /// Returns `Some((slot_index, parameter_id))` when every lane other than
     /// `slot_index` is provably constant across the block (with its constant
     /// value already staged in `sampled`) and only `slot_index` may vary.

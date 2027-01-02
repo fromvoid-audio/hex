@@ -4,7 +4,13 @@ use super::*;
 #[test]
 #[ignore = "requires verified local SDK receipts and the controlled keyboard fixture"]
 fn live_hosted_mix() {
-    deadline::qualify(hosted_mix);
+    deadline::qualify(|rate, quantum, changes| hosted_mix(rate, quantum, changes, false));
+}
+
+#[test]
+#[ignore = "optimized continuous worker delivery against the controlled instrument"]
+fn live_paced_worker() {
+    deadline::qualify_continuous(|rate, quantum, changes| hosted_mix(rate, quantum, changes, true));
 }
 
 use crate::{
@@ -22,12 +28,12 @@ struct Worker {
     binding: Binding,
     times: Vec<deadline::Sample>,
     waits: Vec<u128>,
+    consumer: Option<deadline::Consumer>,
 }
 
 impl Worker {
-    // The source is in a separate process. Only delivery and the render
-    // are part of the callback. Let the original process finish before
-    // requesting the next block and report this wait independently.
+    // Only the compressed oracle and setup/teardown synchronize with the
+    // source. During paced playback, observe it once at each consumption edge.
     fn render(
         &mut self,
         out: &mut [Frame],
@@ -36,6 +42,19 @@ impl Worker {
     ) {
         let mut host = [0.0f32; 256];
         let mut frames = None;
+        let mut consumer = self.consumer.as_mut().filter(|_| clock.is_some());
+        if let Some(c) = consumer.as_deref_mut() {
+            c.next();
+            // The first playing quantum preceded arming. At the start of
+            // quantum two the output consumes the worker's first block.
+            let due = (at / out.len() as u64).saturating_sub(1);
+            if due > 0 {
+                c.observe(
+                    fixture::original_worker_published_blocks(&self.root, self.binding)
+                        .is_some_and(|count| count >= due),
+                );
+            }
+        }
         let mut timer = Timer::begin(at);
         let counts = allocation_counter::measure(|| {
             self.data.owner_mut().unwrap().run(|callback, _| {
@@ -63,6 +82,19 @@ impl Worker {
                     .test_committed_frames(self.binding);
             });
         });
+        if let Some(c) = consumer {
+            c.delivered(timer.start);
+            assert_eq!(counts, Default::default());
+            assert!(frames.is_some(), "inactive processor at {at}");
+            if self
+                .root
+                .take_native_source_concealed_output(self.binding)
+                .is_some()
+            {
+                c.concealed += 1;
+            }
+            return;
+        }
         let mut sample = timer.finish();
         assert_eq!(counts, Default::default());
         let wait = Instant::now();
@@ -165,7 +197,7 @@ fn prepare(control: &mut Control, quantum: usize) -> (Set, Playback, Binding) {
     (set, graph, binding)
 }
 
-fn hosted_mix(rate: u32, quantum: usize, changes: u64) -> usize {
+fn hosted_mix(rate: u32, quantum: usize, changes: u64, paced: bool) -> usize {
     assert_eq!(
         std::env::var("HEX_ORIGINAL_INSTANCE_VARIANT").as_deref(),
         Ok("127")
@@ -195,6 +227,7 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) -> usize {
         binding,
         times: Vec::with_capacity(capacity),
         waits: Vec::with_capacity(capacity),
+        consumer: paced.then(|| deadline::Consumer::new(rate, quantum)),
     };
     let step = quantum as u64;
     // The bridge reserves two full quanta. The controlled instrument has
@@ -380,17 +413,27 @@ fn hosted_mix(rate: u32, quantum: usize, changes: u64) -> usize {
         assert_eq!(sample, [signal; 2], "printed frame {i}");
     }
     assert_eq!(control.status.stream_starved_callbacks.load(Acquire), 0);
-    assert_eq!(worker.times.len() as u64, line(rate, changes) / step);
-    let mut waits = std::mem::take(&mut worker.waits);
-    waits.sort_unstable();
-    eprintln!(
-        "live_worker rate={rate} calls={} wait_p50_ns={} wait_p99_ns={} wait_max_ns={}",
-        waits.len(),
-        waits[waits.len() / 2],
-        waits[waits.len() * 99 / 100],
-        waits.last().unwrap()
-    );
-    let misses = report(rate, quantum, changes, std::mem::take(&mut worker.times));
+    let misses = if let Some(consumer) = worker.consumer.take() {
+        consumer.report(2)
+    } else {
+        assert_eq!(worker.times.len() as u64, line(rate, changes) / step);
+        let mut waits = std::mem::take(&mut worker.waits);
+        waits.sort_unstable();
+        eprintln!(
+            "live_worker rate={rate} calls={} wait_p50_ns={} wait_p99_ns={} wait_max_ns={}",
+            waits.len(),
+            waits[waits.len() / 2],
+            waits[waits.len() * 99 / 100],
+            waits.last().unwrap()
+        );
+        let budget = 2 * quantum as u128 * 1_000_000_000 / u128::from(rate);
+        let late = worker
+            .times
+            .iter()
+            .filter(|sample| sample.wall + sample.wait > budget)
+            .count();
+        report(rate, quantum, changes, std::mem::take(&mut worker.times)) + late
+    };
     control.stop();
     worker.render(out, at, None);
     assert!(!control.status.playing.load(Acquire));

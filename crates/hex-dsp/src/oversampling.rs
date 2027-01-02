@@ -261,6 +261,12 @@ pub struct Oversampler8x {
     zero_run: usize,
 }
 
+fn same_samples(left: &[f32], right: &[f32]) -> bool {
+    left.iter()
+        .map(|x| x.to_bits())
+        .eq(right.iter().map(|x| x.to_bits()))
+}
+
 impl Default for Oversampler8x {
     fn default() -> Self {
         Self::new()
@@ -456,6 +462,20 @@ impl Oversampler8x {
         );
     }
 
+    // A mono source can share both the nonlinear work and the next history.
+    // Compare representations so even a changed sign of zero stays independent.
+    fn identical_history(&self, other: &Self) -> bool {
+        self.zero_run == other.zero_run
+            && self.previous_tag == other.previous_tag
+            && self.previous.to_bits() == other.previous.to_bits()
+            && self.previous_antiderivative.to_bits() == other.previous_antiderivative.to_bits()
+            && same_samples(&self.in_hist, &other.in_hist)
+            && same_samples(
+                self.shaped_phase_hist.as_flattened(),
+                other.shaped_phase_hist.as_flattened(),
+            )
+    }
+
     /// Process deinterleaved stereo SoA `&mut [f32]` L/R slices in place through
     /// two independent `Oversampler8x` channel states using a caller-owned
     /// reusable [`Oversample8xScratch`], eliminating per-block stack zeroing.
@@ -487,6 +507,10 @@ impl Oversampler8x {
         if left_silent && right_silent {
             return;
         }
+        let shared = !left_silent
+            && !right_silent
+            && same_samples(left, right)
+            && left_stage.identical_history(right_stage);
         let mut tile_scratch = shaper
             .prefers_slice_antiderivative()
             .then_some(&mut scratch.tile);
@@ -500,7 +524,10 @@ impl Oversampler8x {
                 tile_scratch.as_deref_mut(),
             );
         }
-        if !right_silent {
+        if shared {
+            right.copy_from_slice(left);
+            *right_stage = *left_stage;
+        } else if !right_silent {
             right_stage.process_block_with_scratch(
                 right,
                 drive,
