@@ -785,6 +785,15 @@ fn unavailable_print_timing_stops_the_writer_before_the_punch() {
 
 #[test]
 fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
+    check_paired_print(false);
+}
+
+#[test]
+fn paired_print_keeps_the_held_tail_through_the_first_and_second_wrap() {
+    check_paired_print(true);
+}
+
+fn check_paired_print(hold: bool) {
     use crate::sample_recording::{End, OutputCaptureId::Track, Reader};
     for (quantum, cancel, delay) in [
         (64, true, 0),
@@ -793,9 +802,13 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         (128, false, 0),
         (37, false, 7),
         (61, false, 7),
+        (63, false, 7),
         (64, false, 7),
         (128, false, 7),
     ] {
+        if (hold && (cancel || quantum == 61)) || (!hold && quantum == 63) {
+            continue;
+        }
         let latency = if delay == 0 {
             TestLatency::None
         } else {
@@ -868,7 +881,12 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         }
         // The extra partition puts the first compensated attack exactly
         // at the head. It must not be captured again by the departing take.
-        let attack = if quantum == 61 { 3000 + delay } else { 3100 };
+        let attack = match quantum {
+            61 => 3000 + delay,
+            // A reattack three samples into the final delay interval.
+            63 => 3000 + delay + 3,
+            _ => 3100,
+        };
         trace.play_to(&mut callback, quantum, attack);
         let mut cuts = Vec::new();
         assert!(
@@ -881,8 +899,16 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         assert_eq!(reader.console.as_ref().unwrap().punch().unwrap().0, 3000);
         input.set_key(0, Some((67, 120, 2))).unwrap();
         trace.play_to(&mut callback, quantum, 3200);
-        input.set_key(0, None).unwrap();
+        if !hold {
+            input.set_key(0, None).unwrap();
+        }
         assert_eq!(control.sample_recording.queue_console(grid).unwrap(), midi);
+        if hold {
+            // Hold the original input across the cut, including any
+            // interval before the next cycle's first attack.
+            trace.play_to(&mut callback, quantum, 6040);
+            input.set_key(0, None).unwrap();
+        }
         trace.play_to(&mut callback, quantum, 6256 + delay);
         let boundary = control.sample_recording.console_boundary_for(midi).unwrap();
         assert_eq!(boundary.0, 6000);
@@ -891,10 +917,10 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
             Some(boundary)
         );
         let events = receipts(&mut control);
-        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events.len(), if hold { 3 } else { 4 }, "{events:?}");
         assert!(matches!(events[0],Receipt::Armed{clock,..} if clock.performance_frame==3000));
         assert!(
-            matches!(events[3],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
+            matches!(events[events.len() - 1],Receipt::Finished{clock:Some(c),..} if c.performance_frame==6000)
         );
         let recorded = if quantum == 128 {
             let folder = crate::test_temp::TestTempDir::uncreated("hex-keys-and-print");
@@ -926,7 +952,15 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
         // The live signal first traverses the instrument delay. Both
         // repeated parts then traverse the same aligned route to Main.
         let shift = 2 * delay;
-        let mut expected = trace.main[pos(3000 + shift)..pos(6000 + delay)].to_vec();
+        let limit = if hold {
+            (6000 + shift).min(3000 + attack)
+        } else {
+            6000 + delay
+        };
+        let mut expected = trace.main[pos(3000 + shift)..pos(limit)].to_vec();
+        if hold {
+            assert!(expected[2993..].iter().flatten().any(|v| v.abs() > 0.001));
+        }
         expected.resize(3000, [0.; 2]);
         assert_eq!(
             mismatch(&recorded, &expected),
@@ -934,6 +968,18 @@ fn one_scene_records_the_keys_and_their_print_on_the_same_two_edges() {
             "print drifted with {delay} frames of latency in blocks of {quantum}"
         );
         assert!(recorded[100..200].iter().flatten().any(|v| v.abs() > 0.001));
+        if hold {
+            control.sample_recording.cancel_console_cell(midi);
+            trace.play_to(&mut callback, quantum, 12032);
+            for end in [9000 + delay, 12000 + delay] {
+                assert_eq!(
+                    &trace.main[pos(end - 64)..pos(end)],
+                    &recorded[2936..],
+                    "audible print tail at {end}"
+                );
+            }
+            continue;
+        }
         for (frame, expected) in recorded[..256].iter().enumerate() {
             let out = trace.main[pos(6000 + delay) + frame];
             for channel in 0..2 {
