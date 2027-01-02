@@ -36,7 +36,58 @@ pub fn prepare_device_take_adoption_on_control(
         expected,
         &Default::default(),
         false,
-    )
+    )?
+    .into_command(session.project())
+}
+
+/// A continuous punch is relative to the points present at commit time.
+/// Keep its validated spans while earlier takes are waiting to be published.
+pub(in crate::service) enum TakeEdit {
+    Splice(Box<hex_project::Command>),
+    Curve {
+        device: hex_project::DeviceId,
+        target: hex_project::DeviceAutomationTarget,
+        base: hex_project::AutomationValue,
+        spans: Vec<DeviceAutomationTouchSpan>,
+    },
+}
+
+impl TakeEdit {
+    pub(in crate::service) fn into_command(
+        self,
+        project: &hex_project::Project,
+    ) -> Result<hex_project::Command, String> {
+        let (device, target, base, spans) = match self {
+            Self::Splice(command) => return Ok(*command),
+            Self::Curve {
+                device,
+                target,
+                base,
+                spans,
+            } => (device, target, base, spans),
+        };
+        let lane = project
+            .device(device)
+            .ok_or("recorded device no longer exists")?
+            .automation_target(target);
+        if lane.is_some_and(|lane| !lane.touch.is_empty()) {
+            return Err("recorded automation lane changed to touch playback".into());
+        }
+        let points = crate::capture_automation::recorded_curve(
+            project.tempo_map(),
+            lane.map_or(&[], |lane| lane.points.as_slice()),
+            base,
+            &spans,
+        )?;
+        Ok(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points,
+            }
+            .into(),
+        )
+    }
 }
 
 pub(in crate::service) fn prepare_latched_take(
@@ -46,7 +97,7 @@ pub(in crate::service) fn prepare_latched_take(
     expected: hex_storage::automation_draft::DraftProvenance,
     curve: &super::super::native_automation_recording::LatchCurve,
     followed_loop: bool,
-) -> Result<hex_project::Command, String> {
+) -> Result<TakeEdit, String> {
     let DraftTarget::Device { device, target } = take.target() else {
         return Err("sealed take does not target a device".into());
     };
@@ -122,29 +173,21 @@ pub(in crate::service) fn prepare_latched_take(
                 span.steps = guarded;
             }
         }
-        let points = crate::capture_automation::recorded_curve(
-            &map,
-            lane.map_or(&[], |lane| lane.points.as_slice()),
+        return Ok(TakeEdit::Curve {
+            device,
+            target,
             base,
-            &spans,
-        )?;
-        return Ok(
-            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points,
-            }
-            .into(),
-        );
+            spans,
+        });
     }
-    Ok(hex_project::Command::from(
+    Ok(TakeEdit::Splice(Box::new(hex_project::Command::from(
         hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
             vst3_class,
             device,
             target,
             spans,
         },
-    ))
+    ))))
 }
 
 /// Prepare all members from one complete grouped file before requesting
