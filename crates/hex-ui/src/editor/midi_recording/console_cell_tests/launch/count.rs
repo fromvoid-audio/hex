@@ -82,3 +82,50 @@ fn withdraw_count(cx: &mut TestAppContext, action: Option<Pad>, rolling: bool) {
         assert!(v.audio.as_ref().unwrap().control.console_punch().is_none());
     });
 }
+
+#[gpui::test]
+fn cancel_does_not_discard_an_unpolled_punch(cx: &mut TestAppContext) {
+    let mut run = Console::new(cx);
+    let editor = run.fixture.editor.clone();
+    editor.update(&mut run.visual, |v, _| v.toggle_play());
+    run.render(16);
+    editor.update(&mut run.visual, |v, _| v.toggle_pre_roll());
+    run.press(0);
+    for _ in 0..24 {
+        run.render(16);
+    }
+    let punch = editor.read_with(&run.visual, |v, _| {
+        v.audio
+            .as_ref()
+            .unwrap()
+            .control
+            .pending_console_punch()
+            .unwrap()
+    });
+    assert_eq!(punch, 192_000);
+    let cursor = editor.read_with(&run.visual, |v, _| {
+        v.audio_status().unwrap().performance_frame.load(Acquire)
+    });
+    for _ in 0..=(punch - cursor) / 64 {
+        run.fixture
+            .backend
+            .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+            .unwrap();
+    }
+    editor.update(&mut run.visual, |v, _| {
+        assert_eq!(
+            v.audio.as_ref().unwrap().control.console_punch().unwrap().0,
+            punch
+        );
+        assert!(!v.cancel_cell_start_on(run.track));
+        v.trigger_console_action(Pad::CancelQueued);
+    });
+    run.render(16);
+    editor.read_with(&run.visual, |v, _| {
+        assert_eq!(v.active_recording_cell(), Some((run.track, run.scenes[0])));
+        assert_eq!(
+            v.audio.as_ref().unwrap().control.console_punch().unwrap().0,
+            punch
+        );
+    });
+}
