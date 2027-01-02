@@ -520,6 +520,11 @@ impl EditorView {
             if let Some(shortcut) = super::render::classify_solo_keystroke(&event.keystroke)
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
+                && !entity.read(cx).tuning_audition_accepts(
+                    &event.keystroke.key,
+                    event.keystroke.modifiers,
+                    window,
+                )
                 && entity.read(cx).solo_key_available(&event.context_stack)
             {
                 entity.update(cx, |view, cx| {
@@ -626,6 +631,7 @@ impl EditorView {
             }
         });
         let window_activation = cx.observe_window_activation(window, |view, window, cx| {
+            view.settings.tuning.window_active = window.is_window_active();
             if !window.is_window_active() {
                 view.cancel_midi_nudge();
                 view.reset_loop_run();

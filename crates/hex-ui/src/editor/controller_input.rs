@@ -57,6 +57,7 @@ pub(super) struct ControllerInput {
     target: Option<(u64, hex_project::TrackId, hex_project::DeviceId)>,
     input: Option<Arc<LiveExpressionInput>>,
     held_notes: Option<Arc<hex_midi::HeldNoteInput>>,
+    tuning_input: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     note_delivery_fault: Option<Arc<std::sync::atomic::AtomicBool>>,
     step_owner: Option<(u64, hex_project::TrackId, hex_project::ClipId)>,
     live_owner: Option<(u64, hex_project::TrackId, hex_project::ClipId)>,
@@ -306,6 +307,9 @@ impl ControllerInput {
 
     fn cancel(&mut self) {
         self.connecting = false;
+        if let Some(input) = self.tuning_input.take() {
+            input.cancel();
+        }
         self.expression_prepared = false;
         self.expression_revision = None;
         self.note_only = false;

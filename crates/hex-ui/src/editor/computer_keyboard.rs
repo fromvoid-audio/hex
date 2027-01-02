@@ -174,6 +174,9 @@ impl super::EditorView {
     }
 
     pub(super) fn tick_computer_keyboard(&mut self) -> bool {
+        if self.settings.tuning.open {
+            return false;
+        }
         if self.recording.computer_keyboard.enabled_for_take
             && !self.midi_editor.recorder.capture_active_on_audio()
         {
@@ -492,7 +495,9 @@ impl super::EditorView {
         window: &gpui::Window,
         _cx: &gpui::App,
     ) -> bool {
-        !modifiers.modified()
+        // The chromatic layout includes S for tuning. Track input reserves it for Solo.
+        key != "s"
+            && !modifiers.modified()
             && !self.has_blocking_overlay()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
