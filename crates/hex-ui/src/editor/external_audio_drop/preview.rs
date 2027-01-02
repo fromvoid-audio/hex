@@ -1,8 +1,16 @@
-//! Transient Finder feedback. Header probes never publish assets or edit history.
+//! Transient external audio feedback. Hover never publishes assets or edits history.
 use super::*;
 use crate::theme::{self, PaletteRole};
 use gpui::{Div, Task, div, prelude::*, px, rgb};
-use std::sync::Arc;
+use hex_session::service::AudioPreview;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+// One decode in flight. Limit retained 4096-bin overviews independently of
+// the number of paths accepted by import. Every file still gets a header.
+const MAX_OVERVIEWS: usize = 64;
 
 pub(in crate::editor) struct AudioHover {
     pub(super) paths: Arc<[PathBuf]>,
@@ -10,6 +18,15 @@ pub(in crate::editor) struct AudioHover {
     pub(super) lengths: Vec<Option<u64>>,
     target: Option<AudioTarget>,
     _probe: Task<()>,
+    _overview: Task<()>,
+    cancel: Arc<AtomicBool>,
+    overviews: Vec<Option<AudioPreview>>,
+}
+
+impl Drop for AudioHover {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
 }
 
 impl EditorView {
@@ -89,12 +106,64 @@ impl EditorView {
                     }
                 }
             });
+            // Run independently of the duration probes so a long first file
+            // never delays placement of the following clips.
+            let sources = self.browser.preview_sources.clone();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancelled = cancel.clone();
+            let selection = Arc::downgrade(&paths);
+            #[cfg(test)]
+            let test_environment = Arc::clone(&self.test_environment);
+            let overview = cx.spawn(async move |view, cx| {
+                for index in 0..count.min(MAX_OVERVIEWS) {
+                    let Some(path) = selection.upgrade().map(|paths| paths[index].clone()) else {
+                        break;
+                    };
+                    let sources = sources.clone();
+                    let stop = cancelled.clone();
+                    #[cfg(test)]
+                    let environment = test_environment.clone();
+                    let preview = cx
+                        .background_executor()
+                        .spawn(async move {
+                            #[cfg(test)]
+                            let _environment = environment;
+                            sources.prepare_waveform(path, rate, &stop).ok()
+                        })
+                        .await;
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if !view
+                        .update(cx, |view, cx| {
+                            let Some(hover) = &mut view.interaction.external_audio_hover else {
+                                return false;
+                            };
+                            if !selection.ptr_eq(&Arc::downgrade(&hover.paths)) {
+                                return false;
+                            }
+                            let ready = preview.is_some();
+                            hover.overviews.push(preview);
+                            if ready && hover.target.is_some() {
+                                cx.notify();
+                            }
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            });
             self.interaction.external_audio_hover = Some(AudioHover {
                 paths,
                 rate,
                 lengths: Vec::with_capacity(count),
                 target: None,
                 _probe: probe,
+                _overview: overview,
+                cancel,
+                overviews: Vec::with_capacity(count.min(MAX_OVERVIEWS)),
             });
         }
         self.update_external_audio_target(window, cx);
@@ -213,7 +282,13 @@ impl EditorView {
                         ),
                 );
             }
-            let length = hover.lengths.get(i).copied().flatten();
+            let preview = hover.overviews.get(i).and_then(Option::as_ref);
+            let length = hover
+                .lengths
+                .get(i)
+                .copied()
+                .flatten()
+                .or_else(|| preview.map(|p| p.playback_frames));
             let width = length.map_or(96., |frames| frames as f64 * scale);
             // Round adjacent boundaries consistently. For dense sequences, avoid
             // building thousands of overlapping labels in the same pixel.
@@ -223,7 +298,29 @@ impl EditorView {
             if end > 0. && right > left && (target.stacked || right > visible_end) {
                 visible_end = right;
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                let wave = preview.and_then(|preview| {
+                    let waveform = &preview.waveform;
+                    let visible = waveform_span::span(
+                        x,
+                        width,
+                        f64::from(lane.width),
+                        waveform.source_frames() as u64,
+                    )?;
+                    Some(
+                        crate::editor::tracks::clip_waveform_body(
+                            crate::editor::waveform::waveform_source_segment_view(
+                                waveform.clone(),
+                                0,
+                                visible.start,
+                                visible.end,
+                                active_theme.color(PaletteRole::Waveform),
+                            ),
+                        )
+                        .debug_selector(move || format!("external-waveform-{i}")),
+                    )
+                });
                 let pending = match hover.lengths.get(i) {
+                    _ if preview.is_some() => "",
                     None => "… ",
                     Some(None) => "? ",
                     Some(Some(_)) => "",
@@ -242,6 +339,7 @@ impl EditorView {
                         .border_color(accent)
                         .bg(rgb(theme::color_in(active_theme, PaletteRole::ClipFill)))
                         .text_color(rgb(theme::color_in(active_theme, PaletteRole::ClipText)))
+                        .children(wave)
                         .child(theme::text(format!(
                             "{pending}{}",
                             hex_session::service::text::verbatim(name)

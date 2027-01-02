@@ -422,7 +422,7 @@ pub(super) struct BrowserState {
     waveform_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     preview_cache: HashMap<PreviewKey, PreviewSlot>,
     /// Decoded sources shared by waveform and audition jobs.
-    preview_sources: PreviewSources,
+    pub(super) preview_sources: PreviewSources,
     preview_selected: Option<PreviewKey>,
     #[cfg(test)]
     preview_preparations: usize,
