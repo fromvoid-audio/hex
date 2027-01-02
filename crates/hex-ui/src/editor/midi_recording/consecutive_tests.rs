@@ -1003,3 +1003,80 @@ fn finish_interface_scene(
         !v.edit_pending() && v.state.as_ref().unwrap().project.session_cells().is_empty()
     });
 }
+
+#[gpui::test]
+fn cancel_selected_only_withdraws_the_matching_recording_destination(cx: &mut TestAppContext) {
+    use hex_project::ConsolePadAction as Pad;
+    let (mut set, track, scenes) = begin_tracks(cx, 3, true);
+    let editor = set.editor.clone();
+    editor.update(cx, |v, _| {
+        let other = v.state.as_ref().unwrap().project.tracks()[1].id();
+        v.toggle_cell_recording(other, scenes[1]);
+        v.select_session_cell(track, scenes[0]);
+        v.trigger_console_action(Pad::CancelSelected);
+        assert!(
+            v.midi_editor
+                .recorder
+                .next_cell
+                .as_ref()
+                .unwrap()
+                .1
+                .pending()
+        );
+        v.select_session_cell(other, scenes[1]);
+        v.trigger_console_action(Pad::CancelSelected);
+        assert!(v.midi_editor.recorder.next_cell.is_none());
+        assert!(v.error.is_none(), "{:?}", v.error);
+    });
+    render(&mut set, 3_100);
+    editor.update(cx, |v, cx| {
+        v.tick(cx);
+        assert_eq!(v.recording_cell(), Some((track, scenes[0])));
+        assert!(v.midi_editor.recorder.take.is_some());
+    });
+}
+
+#[gpui::test]
+fn cancel_queued_respects_the_audio_clock_after_a_confirmed_switch(cx: &mut TestAppContext) {
+    use hex_project::ConsolePadAction as Pad;
+    let (mut set, track, scenes) = begin(cx, 3);
+    let editor = set.editor.clone();
+    for late in [false, true] {
+        editor.update(cx, |v, _| {
+            v.toggle_cell_recording(track, scenes[1]);
+            assert!(
+                v.midi_editor
+                    .recorder
+                    .next_cell
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .pending()
+            );
+            if !late {
+                v.trigger_console_action(Pad::CancelQueued);
+            }
+        });
+        render(&mut set, 3_100);
+        editor.update(cx, |v, cx| {
+            if late {
+                assert!(
+                    v.midi_editor
+                        .recorder
+                        .next_cell
+                        .as_ref()
+                        .unwrap()
+                        .1
+                        .confirmed()
+                        .is_some()
+                );
+                v.trigger_console_action(Pad::CancelQueued);
+            }
+            v.tick(cx);
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert_eq!(v.recording_cell(), Some((track, scenes[usize::from(late)])));
+            assert!(v.midi_editor.recorder.next_cell.is_none());
+            assert!(v.midi_editor.recorder.take.is_some());
+        });
+    }
+}
