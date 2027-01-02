@@ -3416,9 +3416,8 @@ fn stopped_native_latency_restart_in_midi_project_restores_instead_of_waiting(
     backend.close();
 }
 
-/// Pulse #3784: a streamed document replaces its sampler output only while
-/// stopped. A playing edit stops first and resumes at the same frame once it
-/// settles, even when the worker refuses it; it never asks the user to stop.
+/// Live Mode protects an uninterrupted stream. Outside Live Mode retain
+/// the stopped restore and same-frame resume from #3784, even on refusal.
 #[gpui::test]
 fn streamed_sampler_edit_while_playing_stops_and_resumes_at_its_frame(
     cx: &mut gpui::TestAppContext,
@@ -3426,8 +3425,7 @@ fn streamed_sampler_edit_while_playing_stops_and_resumes_at_its_frame(
     let _output_serial = hex_audio::worker_fixture::serial_output();
     let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
-    // A long silent clip keeps the fixture transport playing.
-    let audio = hex_engine::Audio::new(48_000, vec![[0.0; 2]; 48_000]).unwrap();
+    let audio = hex_engine::Audio::new(48_000, vec![[0.125; 2]; 48_000]).unwrap();
     let graph = Playback::from_shared(Arc::new(
         hex_engine::Project::new(
             48_000,
@@ -3478,15 +3476,38 @@ fn streamed_sampler_edit_while_playing_stops_and_resumes_at_its_frame(
         let (playing, frame) = transport(view);
         assert!(playing && frame > 0);
         let revision = view.state.as_ref().unwrap().revision;
-        assert!(view.enqueue(Request::SamplerEdit(
-            hex_session::service::SamplerEdit::History(hex_session::service::SamplerHistoryEdit {
-                request_id: 1,
-                project_generation: view.project_generation,
-                revision,
-                redo: false,
-                cancel: Arc::new(AtomicBool::new(false)),
-            }),
-        )));
+        let generation = view.project_generation;
+        let edit = |revision| {
+            Request::SamplerEdit(hex_session::service::SamplerEdit::History(
+                hex_session::service::SamplerHistoryEdit {
+                    request_id: 1,
+                    project_generation: generation,
+                    revision,
+                    redo: false,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                },
+            ))
+        };
+        let pending = view.worker_requests_pending;
+        view.settings.playback.preferences.live_mode = true;
+        for revision in [revision + 1, revision] {
+            let at = transport(view).1;
+            assert!(
+                !view.enqueue(edit(revision)),
+                "live edit must leave the set running"
+            );
+            assert!(view.error.as_ref().is_some_and(|e| e.contains("live mode")));
+            assert_eq!(view.worker_requests_pending, pending);
+            assert!(view.device_panel.sampler_edit_resume.is_none());
+            let mut out = [[0.0; 2]; 64];
+            backend.render(&mut out).unwrap();
+            assert_eq!(transport(view), (true, at + 64));
+            assert!(out.iter().all(|s| s[0].abs() > 0.001 && s[1].abs() > 0.001));
+        }
+        assert_eq!(transport(view).1, frame + 128);
+        let frame = transport(view).1;
+        view.settings.playback.preferences.live_mode = false;
+        assert!(view.enqueue(edit(revision)));
         assert_eq!(view.device_panel.sampler_edit_resume, Some(frame));
         backend.render(&mut [[0.0; 2]; 64]).unwrap();
         assert!(!transport(view).0, "the edit stops playback first");
@@ -3525,6 +3546,21 @@ fn streamed_sampler_edit_while_playing_stops_and_resumes_at_its_frame(
             position >= frame && position <= frame + 128,
             "{position} vs {frame}"
         );
+        view.settings.playback.preferences.live_mode = true;
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        let revision = view.state.as_ref().unwrap().revision;
+        assert!(view.enqueue(Request::SamplerEdit(
+            hex_session::service::SamplerEdit::History(hex_session::service::SamplerHistoryEdit {
+                request_id: 2,
+                project_generation: view.project_generation,
+                revision,
+                redo: false,
+                cancel: Arc::new(AtomicBool::new(false)),
+            }),
+        )));
+        backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        assert_eq!(transport(view), (true, position + 64));
+        assert!(view.device_panel.sampler_edit_resume.is_none());
     });
     // Release the shared headless output for other fixture tests.
     backend.close();
