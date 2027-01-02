@@ -117,6 +117,10 @@ fn compensate_delivered_frame(
     }
 }
 
+/// Linear takes use a u16 author-order index and stream delivered events to
+/// the editor. They do not occupy a fixed-size Console playback bank.
+pub const MAX_ARRANGEMENT_NOTES: usize = u16::MAX as usize;
+
 /// Which playback route owns the armed MIDI take.
 ///
 /// Arrangement capture uses the Arrangement content-frame clock. Console
@@ -136,6 +140,15 @@ pub enum MidiCaptureRoute {
     SessionCell {
         clock_anchor: Option<crate::SessionClockAnchor>,
     },
+}
+
+impl MidiCaptureRoute {
+    pub const fn note_limit(self) -> usize {
+        match self {
+            Self::Arrangement => MAX_ARRANGEMENT_NOTES,
+            Self::SessionMidi { .. } | Self::SessionCell { .. } => replay::MAX_GATES,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
