@@ -124,7 +124,7 @@ impl Receipt {
 }
 
 pub struct Control {
-    commands: Producer<Target>,
+    commands: Producer<(Target, Option<u64>)>,
     events: inbox::Inbox,
     terminals: Consumer<Receipt>,
     finish_intent: Arc<AtomicU64>,
@@ -140,7 +140,8 @@ pub(crate) struct OverdubEnd {
 }
 pub(crate) struct Callback {
     overdub_end: Option<OverdubEnd>,
-    commands: Consumer<Target>,
+    commands: Consumer<(Target, Option<u64>)>,
+    arrangement_punch: Option<u64>,
     events: Producer<Receipt>,
     terminals: Producer<Receipt>,
     finish_intent: Arc<AtomicU64>,
@@ -158,7 +159,7 @@ pub(crate) struct Callback {
 }
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
-    ChannelStorage::ring_bytes::<Target>(1)?
+    ChannelStorage::ring_bytes::<(Target, Option<u64>)>(1)?
         .checked_add(ChannelStorage::ring_bytes::<Receipt>(EVENT_CAPACITY)?)?
         .checked_add(ChannelStorage::ring_bytes::<Receipt>(TERMINAL_CAPACITY)?)?
         .checked_add(std::mem::size_of::<AtomicU64>())
@@ -181,6 +182,7 @@ pub(crate) fn channel() -> (Control, Callback) {
         },
         Callback {
             commands: incoming,
+            arrangement_punch: None,
             events,
             terminals,
             finish_intent,
@@ -208,6 +210,16 @@ impl Control {
         self.target
     }
     pub fn begin(&mut self, target: Target) -> Result<(), &'static str> {
+        self.begin_at(target, None)
+    }
+    pub(crate) fn begin_at(
+        &mut self,
+        target: Target,
+        punch: Option<u64>,
+    ) -> Result<(), &'static str> {
+        if punch.is_some() && target.capture.route != MidiCaptureRoute::Arrangement {
+            return Err("a rolling punch requires an arrangement target");
+        }
         if self.target.is_some() {
             return Err("finish the current midi take first");
         }
@@ -222,7 +234,7 @@ impl Control {
             status.reserve_midi_begin()?;
         }
         self.finish_intent.store(0, Release);
-        if self.commands.push(target).is_err() {
+        if self.commands.push((target, punch)).is_err() {
             if let Some(status) = &self.status {
                 status.midi_end();
             }
@@ -303,7 +315,18 @@ impl Callback {
         self.target
     }
     pub(crate) fn next_arm(&mut self) -> Option<Target> {
-        self.commands.pop().ok()
+        let (target, punch) = self.commands.pop().ok()?;
+        self.arrangement_punch = punch;
+        Some(target)
+    }
+    /// Monitor ordered input through the count. The original clip bounds
+    /// stay on the target and are enforced when confirming delivered events.
+    pub(crate) fn render_binding(&self, target: Target) -> MidiCaptureBinding {
+        let mut binding = target.capture;
+        if self.arrangement_punch.is_some() {
+            binding.first_frame = 0;
+        }
+        binding
     }
     pub(crate) fn accept(&mut self, target: Target) {
         self.target = Some(target);
@@ -442,7 +465,7 @@ impl Callback {
         // boundary. The original source, route, take and input stay pinned.
         let expected = MidiCaptureBinding {
             loop_region: region,
-            ..target.capture
+            ..self.render_binding(target)
         };
         if render.binding != expected
             || (region.is_some() && !matches!(expected.route, MidiCaptureRoute::Arrangement))
@@ -468,14 +491,28 @@ impl Callback {
         // take only at the first included frame, even inside a quantum.
         let punch =
             punch.filter(|_| matches!(expected.route, MidiCaptureRoute::SessionCell { .. }));
-        if punch.is_some_and(|start| start >= performance_end) {
+        let start = punch.or(self.arrangement_punch);
+        if start.is_some_and(|start| start >= performance_end) {
             return;
         }
-        let admitted = if let Some(start) = punch.filter(|start| *start > clock.performance_frame) {
+        let admitted = if let Some(start) = start.filter(|start| *start > clock.performance_frame) {
+            // Performance time never wraps, whereas the song can loop or
+            // have started at a different cursor position.
+            let Some((content_frame, loop_pass)) =
+                hex_engine::midi_capture::advance_midi_capture_clock(
+                    clock.content_frame,
+                    clock.loop_pass,
+                    start - clock.performance_frame,
+                    region,
+                )
+            else {
+                self.abort(AbortReason::InvalidClock);
+                return;
+            };
             MidiCaptureClock {
-                content_frame: start,
+                content_frame,
                 performance_frame: start,
-                loop_pass: 0,
+                loop_pass,
             }
         } else {
             clock
@@ -698,6 +735,43 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn arrangement_punch_uses_performance_time_inside_a_looping_quantum() {
+        for (region, expected, pass) in [(None, 117, 0), (Some((40, 110)), 47, 1)] {
+            let (mut control, mut callback) = channel();
+            let mut target = target();
+            target.capture.first_frame = expected;
+            target.capture.loop_region = region;
+            control.begin_at(target, Some(500)).unwrap();
+            let request = callback.next_arm().unwrap();
+            callback.accept(request);
+            let clock = MidiCaptureClock {
+                performance_frame: 483,
+                content_frame: 100,
+                loop_pass: 0,
+            };
+            let events = [note(target, 499), note(target, 500), note(target, 501)];
+            assert!(callback.stage(clock, 32, 0));
+            callback.delivered(MidiCaptureRender {
+                binding: callback.render_binding(target),
+                clock,
+                frames: 32,
+                events: &events,
+            });
+            assert!(
+                matches!(control.try_receipt(),Some(Receipt::Armed{clock,..})
+                if (clock.performance_frame,clock.content_frame,clock.loop_pass)==(500,expected,pass))
+            );
+            for (at, frame) in [(500, expected), (501, expected + 1)] {
+                assert!(
+                    matches!(control.try_receipt(),Some(Receipt::Note{note,content_frame,..})
+                    if (note.performance_frame,content_frame)==(at,frame))
+                );
+            }
+            assert!(control.try_receipt().is_none());
+        }
+    }
+
     #[test]
     fn console_punch_excludes_preroll_and_includes_the_last_in_window_event() {
         for quantum in [1, 32, 37, 64, 128] {
