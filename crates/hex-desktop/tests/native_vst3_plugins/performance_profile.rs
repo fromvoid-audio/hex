@@ -345,59 +345,103 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         PlaybackProfile::Stages | PlaybackProfile::Contended { stages: true }
     )
     .then(|| Vec::with_capacity((WARMUP + SAMPLES) as usize));
-    let mut target = Instant::now();
-    for index in 0..WARMUP + SAMPLES {
-        if let Some(until) = target.checked_duration_since(Instant::now()) {
-            std::thread::sleep(until);
+    // A normal test thread competes with every load generator but the
+    // device callback has its own deadline. Keep both profiles observable.
+    let constrained = match std::env::var("HEX_PLAYBACK_PROFILE_DEADLINE").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        Err(std::env::VarError::NotPresent) => {
+            minimum_callback_spacing && cfg!(target_os = "macos")
         }
-        let (begin, elapsed) = if let Some(samples) = &mut stage_samples {
-            let sample = stages::measure(callback, &mut frames, &mut host);
-            let timing = (sample.begin(), sample.elapsed());
-            samples.push(sample);
-            timing
-        } else {
-            let begin = Instant::now();
-            let result = callback.render_native_direct(&mut frames, &mut host);
-            let elapsed = begin.elapsed();
-            assert!(
-                result.is_ok(),
-                "callback {index} failed after {elapsed:?}: {result:?}"
-            );
-            (begin, elapsed)
-        };
-        let start_lateness = begin.saturating_duration_since(target);
-        if index >= WARMUP {
-            times.push(elapsed);
-            late_starts += usize::from(start_lateness >= budget);
-            late_deliveries += usize::from(start_lateness + elapsed > budget);
-            max_start_lateness = max_start_lateness.max(start_lateness);
+        _ => panic!("HEX_PLAYBACK_PROFILE_DEADLINE must be 0 or 1"),
+    };
+    #[cfg(not(target_os = "macos"))]
+    assert!(!constrained, "no deadline policy on this host");
+    println!("dense_driver constrained={constrained}");
+    // Model a device thread for the entire stream. Dropping its priority to
+    // service editor events between every two periods can stall the next
+    // callback under load. Preserve the checked host and engine output in
+    // pre-touched storage and validate every sample after the last callback.
+    let samples = (WARMUP + SAMPLES) as usize * block;
+    let mut rendered = vec![[f32::NAN; 2]; samples];
+    let mut delivered = vec![f32::NAN; samples * 2];
+    std::thread::scope(|scope| {
+        let driver = std::thread::Builder::new()
+            .name("hex-paced-output".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                #[cfg(target_os = "macos")]
+                let mut policy = constrained.then(|| {
+                    hex_audio::worker_fixture::paced_callback_policy(budget)
+                        .expect("callback pacing policy")
+                });
+                #[cfg(target_os = "macos")]
+                if let Some(policy) = &mut policy {
+                    policy.enter().expect("apply callback deadline");
+                }
+                let mut target = Instant::now();
+                for index in 0..WARMUP + SAMPLES {
+                    if let Some(until) = target.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(until);
+                    }
+                    let (begin, elapsed) = if let Some(samples) = &mut stage_samples {
+                        let sample = stages::measure(callback, &mut frames, &mut host);
+                        let timing = (sample.begin(), sample.elapsed());
+                        samples.push(sample);
+                        timing
+                    } else {
+                        let begin = Instant::now();
+                        let result = callback.render_native_direct(&mut frames, &mut host);
+                        let elapsed = begin.elapsed();
+                        assert!(
+                            result.is_ok(),
+                            "callback {index} failed after {elapsed:?}: {result:?}"
+                        );
+                        (begin, elapsed)
+                    };
+                    let start_lateness = begin.saturating_duration_since(target);
+                    if index >= WARMUP {
+                        times.push(elapsed);
+                        late_starts += usize::from(start_lateness >= budget);
+                        late_deliveries += usize::from(start_lateness + elapsed > budget);
+                        max_start_lateness = max_start_lateness.max(start_lateness);
+                    }
+                    if minimum_callback_spacing
+                        && (start_lateness >= budget || start_lateness + elapsed > budget)
+                    {
+                        late_callbacks.push((index, start_lateness, elapsed));
+                    }
+                    let offset = index as usize * block;
+                    rendered[offset..offset + block].copy_from_slice(&frames);
+                    delivered[2 * offset..2 * (offset + block)].copy_from_slice(&host);
+                    target += budget;
+                    if minimum_callback_spacing {
+                        // A late headless wake must not consume the next worker deadline
+                        // early by feeding several nominal blocks back to back.
+                        target = target.max(begin + budget);
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(policy) = &mut policy {
+                    policy.leave().expect("restore driver policy");
+                }
+            })
+            .expect("start headless driver");
+        while !driver.is_finished() {
+            harness.pump();
+            std::thread::sleep(budget);
         }
-        if minimum_callback_spacing
-            && (start_lateness >= budget || start_lateness + elapsed > budget)
-        {
-            late_callbacks.push((index, start_lateness, elapsed));
-        }
-        assert!(
-            host.chunks_exact(2)
-                .zip(&frames)
-                .all(|(host, pcm)| host == pcm)
-        );
-        for (offset, frame) in frames.iter().enumerate() {
-            if *frame != [0.0; 2] {
-                first_signal.get_or_insert(index as usize * block + offset);
-            }
-            for sample in frame {
-                assert!(sample.is_finite());
-                fingerprint =
-                    (fingerprint ^ u64::from(sample.to_bits())).wrapping_mul(0x100000001b3);
-            }
-        }
+        driver.join().unwrap();
         harness.pump();
-        target += budget;
-        if minimum_callback_spacing {
-            // A late headless wake must not consume the next worker deadline
-            // early by feeding several nominal blocks back to back.
-            target = target.max(begin + budget);
+    });
+    for (offset, (host, frame)) in delivered.chunks_exact(2).zip(&rendered).enumerate() {
+        assert_eq!(host, frame);
+        if *frame != [0.0; 2] {
+            first_signal.get_or_insert(offset);
+        }
+        for sample in frame {
+            assert!(sample.is_finite());
+            fingerprint = (fingerprint ^ u64::from(sample.to_bits())).wrapping_mul(0x100000001b3);
         }
     }
     drop(stop_load);

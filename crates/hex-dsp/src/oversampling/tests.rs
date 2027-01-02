@@ -670,3 +670,66 @@ fn nan_and_inf_never_take_all_linear_fast_path_in_sample_or_block() {
     driven[5] = f64::NAN;
     assert!(kernels::max_abs_frame_8(0.1, &driven).is_nan());
 }
+
+// Compare each channel with an independently advanced processor. After
+// diverging, identical inputs must still preserve different filter tails.
+#[test]
+fn matching_channels_share_shaping_only_while_their_histories_agree() {
+    struct Counted(std::cell::Cell<usize>);
+    impl AdaaShaper for Counted {
+        fn tag(&self) -> u8 {
+            TanhShaper.tag()
+        }
+        fn value(&self, x: f64) -> f64 {
+            TanhShaper.value(x)
+        }
+        fn antiderivative(&self, x: f64) -> f64 {
+            self.0.set(self.0.get() + 1);
+            TanhShaper.antiderivative(x)
+        }
+    }
+    let kernel = KaiserOversample8xKernel::shared();
+    let mut scratch = Oversample8xScratch::new();
+    let mut stages = [Oversampler8x::new(); 2];
+    let mut reference = stages;
+    for (n, split, shared) in [
+        (64, false, true),
+        (128, false, true),
+        (65, true, false),
+        (7, false, false),
+        (256, false, false),
+        (128, false, true),
+    ] {
+        let signal: Vec<_> = (0..n).map(|i| (i as f32 * 0.1).cos() * 0.8).collect();
+        let mut left = signal.clone();
+        let mut right = signal;
+        if split {
+            right[n - 1] *= -1.0;
+        }
+        let (mut l, mut r) = (left.clone(), right.clone());
+        let oracle = Counted(std::cell::Cell::new(0));
+        reference[0].process_block(&mut l, 2.4, kernel, &oracle);
+        let one = oracle.0.get();
+        reference[1].process_block(&mut r, 2.4, kernel, &oracle);
+        let observed = Counted(std::cell::Cell::new(0));
+        let [a, b] = &mut stages;
+        Oversampler8x::process_stereo_block_with_scratch(
+            [a, b],
+            [&mut left, &mut right],
+            2.4,
+            kernel,
+            &observed,
+            &mut scratch,
+        );
+        for (x, y) in left.iter().chain(&right).zip(l.iter().chain(&r)) {
+            assert_eq!(x.to_bits(), y.to_bits());
+        }
+        assert_eq!(stages, reference);
+        assert!(one > 0);
+        assert_eq!(
+            observed.0.get(),
+            if shared { one } else { oracle.0.get() },
+            "{n} frames"
+        );
+    }
+}

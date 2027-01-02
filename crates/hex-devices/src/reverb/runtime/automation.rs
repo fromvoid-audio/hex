@@ -155,11 +155,17 @@ impl ReverbRuntime {
         if !self.open {
             self.begin_block();
         }
-        self.block_touched_controls = true;
         let mut resolved =
             self.speculative
                 .automation_controls
                 .resolve_block(&BINDINGS, values, frames.len())?;
+        if !self.tail_controls_frozen && resolved.has_no_overrides() {
+            // Use the canonical ramp and history path, including the first
+            // block after an authored value disappears.
+            self.process(frames, bypassed);
+            return Ok(());
+        }
+        self.block_touched_controls = true;
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self.speculative.automation_controls.sample(
                 &BINDINGS,
