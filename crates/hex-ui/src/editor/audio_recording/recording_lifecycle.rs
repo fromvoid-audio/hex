@@ -144,6 +144,7 @@ impl EditorView {
             active_gesture: false,
         };
         let document = state.document_path.clone();
+        let console_start = self.console_recording_start();
         let Some(audio) = self.audio.as_mut() else {
             self.error = Some("audio output is unavailable".into());
             return;
@@ -196,7 +197,7 @@ impl EditorView {
                 binding.track.value(),
                 scene.value(),
                 &mut reader,
-                self.session_grid.quantization,
+                console_start,
             )
         {
             reader.stop();

@@ -22,6 +22,7 @@ impl EditorView {
             .as_ref()
             .ok_or("midi recording input was cancelled")?;
         let hardware = self.controller_capture_activation(input)?;
+        let console_start = self.console_recording_start();
         let audio = self.audio.as_mut().ok_or("midi recording output closed")?;
         let status = audio
             .control
@@ -108,7 +109,7 @@ impl EditorView {
                     take.arm(
                         &mut audio.control,
                         source,
-                        self.session_grid.quantization,
+                        console_start,
                         Some((target, replay)),
                         self.state.as_ref().and_then(|s| s.document_path.clone()),
                     )
@@ -122,12 +123,7 @@ impl EditorView {
                 }
                 (_, Some((_, scene)), Some(replay)) => audio
                     .control
-                    .arm_console_midi(
-                        target,
-                        scene.value(),
-                        self.session_grid.quantization,
-                        replay,
-                    )
+                    .arm_console_midi(target, scene.value(), console_start, replay)
                     .map_err(|_| "could not prepare recorded clip playback")
                     .and_then(|()| {
                         audio
