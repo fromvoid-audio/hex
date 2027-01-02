@@ -145,13 +145,20 @@ impl SessionPerformanceCapture {
             let event = item.transition;
             if item.output_identity != self.start.output_identity
                 || item.transport_epoch != self.start.transport_epoch
-                || !self.routes.contains_key(&event.track)
             {
                 continue;
             }
-            if event.performance_frame <= self.start.performance_frame {
-                self.routes.insert(event.track, event.target);
-            } else if self.content_at(event.performance_frame) != Some(event.content_frame) {
+            if event.performance_frame <= self.start.performance_frame
+                && !self.changed.contains(&event.track)
+                && let Some(owner) = self.routes.get_mut(&event.track)
+            {
+                *owner = event.target;
+                continue;
+            }
+            if event.performance_frame < self.start.performance_frame {
+                continue;
+            }
+            if self.content_at(event.performance_frame) != Some(event.content_frame) {
                 self.ended = true;
                 return;
             } else if self.events.len() == MAX_SESSION_PERFORMANCE_EVENTS {
@@ -161,8 +168,13 @@ impl SessionPerformanceCapture {
                 return;
             } else {
                 if self.changed.insert(event.track) {
-                    // The caller may have read its routes after this change.
-                    self.routes.insert(event.track, event.previous);
+                    // An initial snapshot may already show the new owner.
+                    // A track added later has no confirmed owner before its
+                    // first transition. Leave that part of the timeline alone.
+                    self.routes
+                        .entry(event.track)
+                        .and_modify(|owner| *owner = event.previous)
+                        .or_insert(AppliedSessionRouteTarget::Arrangement);
                 }
                 self.end = self.end.max(event.performance_frame);
                 self.events.push(event);
