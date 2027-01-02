@@ -648,7 +648,14 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
         let audio = &view.recording.audio;
         audio.cell() == Some((track, scenes[0])) && !audio.preparing()
     });
-    let started = editor.read_with(&visual, |view, _| performance(view));
+    // Place both gestures relative to the device punch. A worker message
+    // or a delayed paint can make the first visible frame much later.
+    let started = editor.read_with(&visual, |view, _| {
+        let control = &view.audio.as_ref().unwrap().control;
+        let (punch, _) = control.console_punch().expect("confirmed audio start");
+        assert_eq!(punch, 0, "stopped start at {}", performance(view));
+        punch
+    });
     assert!(visual.debug_bounds("session-audio-clip-view").is_some());
     let wave_columns = |visual: &mut VisualTestContext| {
         let ink = visual.update(|_, cx| {
@@ -681,6 +688,11 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
     editor.update(&mut visual, |view, _| {
         view.session_grid.quantization = hex_engine::LaunchQuantization::Quarter;
     });
+    let finish_request = editor.read_with(&visual, |view, _| performance(view));
+    assert!(
+        (30_000..48_000).contains(&finish_request),
+        "finish gesture at {finish_request}"
+    );
     press(&mut visual, 0);
     wait(&mut visual, cx, "the launched clip", &|view| {
         let Some((clip, snapshot)) = clip(view).zip(view.current_route_snapshot()) else {
@@ -705,7 +717,11 @@ fn an_armed_audio_cell_records_its_input_and_then_plays_it_in_a_loop(cx: &mut Te
             .routes
             .entry_for_track(view.current_route_snapshot().unwrap(), true, track.value())
             .unwrap();
-        assert_eq!(route.audio_launch_frame, Some(48_000));
+        assert_eq!(
+            route.audio_launch_frame,
+            Some(48_000),
+            "finish gesture at {finish_request}"
+        );
         assert_eq!(
             cycle.period(),
             Some(hex_project::BeatTime::from_quarters(2).unwrap())
