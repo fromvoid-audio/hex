@@ -58,7 +58,7 @@ pub(super) struct Recorder {
     stop_frame: Option<u64>,
     commit_deferred: bool,
     last_live_preview_frame: Option<u64>,
-    console_onsets: u64,
+    recorded_onsets: u64,
     next_cell: Option<(
         (hex_project::TrackId, hex_project::SceneId),
         hex_audio::sample_recording::ConsoleCut,
@@ -85,8 +85,15 @@ impl Recorder {
         (self.paired_audio == Some(track) && self.mode == Mode::Capturing).then_some(self.serial)
     }
 
-    pub(super) fn remaining_console_notes(&self) -> u64 {
-        hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(self.console_onsets)
+    pub(super) fn remaining_take_notes(&self, arrangement: bool) -> u64 {
+        let default = if arrangement {
+            hex_engine::midi_capture::MAX_ARRANGEMENT_NOTES as u64
+        } else {
+            hex_audio::midi_recording::MAX_TAKE_NOTES
+        };
+        self.target
+            .map_or(default, |target| target.capture.route.note_limit() as u64)
+            .saturating_sub(self.recorded_onsets)
     }
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle

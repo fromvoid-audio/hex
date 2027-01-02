@@ -237,6 +237,8 @@ impl RecordMode {
     }
 }
 
+pub(super) const ARRANGEMENT_INPUTS: &str = "arm at most one audio track and one midi track in arrangement · use scene recording for multiple interface pairs";
+
 /// Classify a hybrid track for normal recording: tracks with an instrument record
 /// MIDI; tracks without an instrument record audio.
 pub(super) fn classify_track(track: &Track) -> TrackRecordKind {
@@ -501,7 +503,7 @@ impl EditorView {
             return;
         };
         if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
-            self.error = Some("recording requires an ordinary resident arrangement track".into());
+            self.error = Some("verified streaming is playback only · reopen the project in resident mode to record".into());
             return;
         }
         let mode = &mut self.recording.mode;
@@ -593,6 +595,17 @@ impl EditorView {
             return;
         }
 
+        // Reject the whole combination before triggering Play, starting
+        // a count-in, or moving an already rolling transport.
+        if self.mode == EditorMode::Arrangement
+            && self.state.as_ref().is_some_and(|s| {
+                self.capture_attempt(&s.project, s.revision, 0)
+                    .is_some_and(|a| a.arm == CaptureArm::Multiple)
+            })
+        {
+            self.error = Some(ARRANGEMENT_INPUTS.into());
+            return;
+        }
         // Normal record mode can always be armed, even when zero tracks are armed;
         // automation alone can record without an armed track.
         // Neither MIDI record nor automation record is auto-enabled here.
@@ -747,8 +760,7 @@ impl EditorView {
             CaptureArm::Single(track, TrackRecordKind::Audio) => (None, Some(track)),
             CaptureArm::Paired { midi, audio } => (Some(midi), Some(audio)),
             CaptureArm::Multiple => {
-                self.error =
-                    Some("arm at most one audio track and one midi track to record".into());
+                self.error = Some(ARRANGEMENT_INPUTS.into());
                 self.recording.mode.blocked_capture_attempt = Some(attempt_key);
                 return true;
             }
@@ -1157,6 +1169,69 @@ mod tests {
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
             view.mode = EditorMode::Session;
             assert_eq!(attempt(view).unwrap().arm, CaptureArm::Session);
+        });
+    }
+
+    #[gpui::test]
+    fn unsupported_linear_arms_do_not_start_or_interrupt_transport(cx: &mut TestAppContext) {
+        use hex_project::TrackCommand;
+        let mut f =
+            super::super::worker_ui_fixture::open_feedback_with_edits(cx, true, false, |edit| {
+                for name in ["input one", "input two"] {
+                    edit(Command::from(TrackCommand::AddTrack { name: name.into() }));
+                }
+            });
+        let editor = f.editor.clone();
+        editor.update(cx, |v, _| {
+            v.mode = EditorMode::Arrangement;
+            v.settings.playback.preferences.start_playback_on_record = true;
+            let ids = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .tracks()
+                .iter()
+                .filter(|t| t.instrument().is_none())
+                .map(|t| t.id())
+                .collect::<Vec<_>>();
+            v.toggle_track_arm(ids[0], v.project_generation, false);
+            v.toggle_track_arm(ids[1], v.project_generation, true);
+            v.toggle_normal_record();
+            assert!(!v.recording.mode.normal_record_enabled());
+            assert!(!v.desired_playing(false));
+            assert!(v.error.as_ref().is_some_and(|e| e.contains("one audio")));
+        });
+        f.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        editor.update(cx, |v, _| {
+            assert!(!v.audio_status().unwrap().playing.load(Acquire));
+            v.toggle_play();
+        });
+        let mut block = [[0.0; 2]; 64];
+        f.backend.render(&mut block).unwrap();
+        assert!(
+            block.iter().flatten().any(|s| s.abs() > 0.0001),
+            "the fixture must be sounding"
+        );
+        let before = editor.update(cx, |v, _| {
+            let at = v.audio_status().unwrap().performance_frame.load(Acquire);
+            assert!(v.audio_status().unwrap().playing.load(Acquire));
+            v.toggle_normal_record();
+            assert!(!v.recording.mode.normal_record_enabled());
+            assert!(!v.recording.audio.blocks_edits());
+            at
+        });
+        block.fill([0.0; 2]);
+        f.backend.render(&mut block).unwrap();
+        assert!(
+            block.iter().flatten().any(|s| s.abs() > 0.0001),
+            "refused recording silenced playback"
+        );
+        editor.read_with(cx, |v, _| {
+            assert_eq!(
+                v.audio_status().unwrap().performance_frame.load(Acquire),
+                before + 64
+            )
         });
     }
 
