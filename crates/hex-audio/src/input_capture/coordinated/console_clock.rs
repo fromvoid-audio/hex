@@ -89,7 +89,7 @@ pub(super) fn verify(
         // Spans in an indexed packet are ordered, disjoint and bounded by its
         // frame count. A transport wrap changes timeline_start only.
         let mut covered = 0;
-        for span in packet.timing {
+        for span in packet.timing.iter() {
             if span.take_start != covered {
                 break;
             }

@@ -134,7 +134,7 @@ fn simulate(rate: u32, fault: Fault) -> CoordinatedOutcome {
         sample_rate: rate,
         frames: FRAMES - fault.short,
         preroll_frames: 2048,
-        timing: vec![],
+        timing: Default::default(),
         end: if fault.disconnected {
             InputTakeEnd::Capture(input_capture::InputEnd::DeviceFailed)
         } else {
@@ -146,15 +146,18 @@ fn simulate(rate: u32, fault: Fault) -> CoordinatedOutcome {
     while at < input.frames {
         let count = (input.frames - at).min(73);
         let offset = if at == 0 { 5 } else { 0 };
-        input.timing.push(InputTiming {
-            take_start: at,
-            frames: count as u32,
-            offset_frames: offset,
-            captured_at: stamp(
-                (PUNCH + at) as i64 + i64::from(OFFSET + LATENCY - offset) + fault.late,
-                (at as i64) * fault.ppm,
-            ),
-        });
+        input
+            .timing
+            .push(InputTiming {
+                take_start: at,
+                frames: count as u32,
+                offset_frames: offset,
+                captured_at: stamp(
+                    (PUNCH + at) as i64 + i64::from(OFFSET + LATENCY - offset) + fault.late,
+                    (at as i64) * fault.ppm,
+                ),
+            })
+            .unwrap();
         at += count;
     }
     finish_output_stop(domain, reader, index, path, input, Duration::ZERO)

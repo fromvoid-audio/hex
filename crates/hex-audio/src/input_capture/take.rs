@@ -1,7 +1,8 @@
 //! Off-callback physical-input WAV writing and bounded capture-clock indexing.
 //! Input timestamps retain their original stream origin; they are not an
 //! Arrangement clock or evidence of physical input/output synchronization.
-use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd};
+use super::input_timings::MAX_TIMING;
+use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd, InputTimings};
 use crate::input_devices::InputDeviceId;
 use crate::sample_recording::takes::{
     FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header, write_open_header,
@@ -14,10 +15,6 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-
-// At most one entry per native callback. Split packets in one callback share
-// an entry. A full index interrupts capture rather than losing timing silently.
-pub(super) const MAX_TIMING: usize = 1_048_576;
 
 /// One original callback's accepted part in the take. `captured_at` is the
 /// timestamp supplied by CPAL; `offset_frames` is relative to that callback.
@@ -52,7 +49,7 @@ pub struct InputTake {
     pub frames: u64,
     /// Input frames observed before the coordinator declared recording ready.
     pub preroll_frames: u64,
-    pub timing: Vec<InputTiming>,
+    pub timing: InputTimings,
     pub end: InputTakeEnd,
     /// Backend detail, when opening or starting the input failed.
     pub open_error: Option<String>,
@@ -202,7 +199,7 @@ impl Output for File {
 struct ResultTake<T> {
     skipped: u64,
     frames: u64,
-    timing: Vec<InputTiming<T>>,
+    timing: InputTimings<T>,
     end: InputTakeEnd,
 }
 
@@ -248,7 +245,7 @@ fn run_from<S: Source, W: Output>(
     let mut skipped = 0_u64;
     let mut frames = 0_u64;
     let mut sequence = first.0;
-    let mut timing: Vec<InputTiming<S::Stamp>> = Vec::new();
+    let mut timing = InputTimings::default();
     let mut encoded = [0_u8; FRAMES * FRAME_BYTES as usize];
     let end = loop {
         let mut block = match source.read() {
@@ -338,25 +335,25 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::TimingLimit;
         }
-        if (new_callback || first_packet) && timing.try_reserve(1).is_err() {
-            source.stop();
-            break InputTakeEnd::Storage(io::Error::other("could not reserve input timing index"));
+        if new_callback || first_packet {
+            if let Err(reason) = timing.push(InputTiming {
+                take_start: frames,
+                frames: count as u32,
+                captured_at: block.stamp,
+                offset_frames: block.offset_frames,
+            }) {
+                source.stop();
+                break reason;
+            }
+        } else if let Some(last) = timing.last_mut() {
+            last.frames += count as u32;
         }
         if let Err(error) = sink.submit(frames, &block.pcm[..count], |file| {
             file.write_all(encode_frames(&block.pcm[..count], &mut encoded))
         }) {
             source.stop();
+            timing.truncate(frames);
             break InputTakeEnd::Storage(error);
-        }
-        if new_callback || first_packet {
-            timing.push(InputTiming {
-                take_start: frames,
-                frames: count as u32,
-                captured_at: block.stamp,
-                offset_frames: block.offset_frames,
-            });
-        } else if let Some(last) = timing.last_mut() {
-            last.frames += count as u32;
         }
         // The Console waveform follows live coverage, independently of disk.
         match &mut preview {
@@ -378,10 +375,7 @@ fn run_from<S: Source, W: Output>(
     let (mut file, saved, result) = sink.finish(frames)?;
     let end = if let Err(error) = result {
         frames = saved;
-        timing.retain(|span| span.take_start < saved);
-        if let Some(last) = timing.last_mut() {
-            last.frames = last.frames.min((saved - last.take_start) as u32);
-        }
+        timing.truncate(saved);
         InputTakeEnd::Storage(error)
     } else {
         end
@@ -578,9 +572,9 @@ mod tests {
         .unwrap();
         assert!(matches!(take.end, InputTakeEnd::Stopped));
         assert_eq!((take.frames, take.skipped), (4, 4));
-        assert_eq!(take.timing[0].offset_frames, 4);
-        assert_eq!(take.timing[0].frames, 2);
-        assert_eq!(take.timing[1].take_start, 2);
+        assert_eq!(take.timing.iter().next().unwrap().offset_frames, 4);
+        assert_eq!(take.timing.iter().next().unwrap().frames, 2);
+        assert_eq!(take.timing.iter().nth(1).unwrap().take_start, 2);
         let mut out = [[0.0; 2]; 4];
         console.mix(108, &mut out);
         assert_eq!(out, [samples[1], samples[2], samples[0], samples[1]]);
@@ -608,7 +602,10 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(take.end, InputTakeEnd::Stopped));
-        assert_eq!((take.frames, take.timing[0].frames), (2, 2));
+        assert_eq!(
+            (take.frames, take.timing.iter().next().unwrap().frames),
+            (2, 2)
+        );
         let mut out = [[0.0; 2]; 2];
         console.mix(2, &mut out);
         assert_eq!(&out, &samples[..2]);
@@ -649,7 +646,7 @@ mod tests {
         assert!(matches!(take.end, InputTakeEnd::Stopped));
         assert_eq!(take.frames, 4);
         assert_eq!(
-            take.timing,
+            take.timing.iter().collect::<Vec<_>>(),
             vec![
                 InputTiming {
                     take_start: 0,
@@ -703,7 +700,7 @@ mod tests {
         assert!(matches!(take.end, InputTakeEnd::InvalidPacket));
         assert_eq!(take.frames, 3);
         assert_eq!(
-            take.timing,
+            take.timing.iter().collect::<Vec<_>>(),
             vec![InputTiming {
                 take_start: 0,
                 frames: 3,

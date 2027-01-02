@@ -49,6 +49,7 @@ pub mod sample_preview;
 pub mod sample_recording;
 #[cfg(test)]
 mod test_temp;
+mod timing_pages;
 #[cfg(target_os = "macos")]
 pub use device::PluginOutputObservation;
 pub use device::{PluginBridgeQuantum, PreparedOutput, WorkerOutputProfile, WorkerPreparedOutput};

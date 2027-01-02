@@ -30,7 +30,9 @@ mod output_clock_index;
 pub(crate) mod takes;
 mod timing;
 mod waveform;
-pub use output_clock_index::{OutputClockIndex, OutputClockIndexError, OutputClockPacket};
+pub use output_clock_index::{
+    OutputClockIndex, OutputClockIndexError, OutputClockPacket, PacketTiming,
+};
 pub use takes::{
     Take, TakeWriteError, TakeWriteJob, Takes, spawn_scene_writer, spawn_take_writer,
     write_take_in_root, write_takes,

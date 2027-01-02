@@ -70,7 +70,7 @@ impl Clock {
                 }
             }
             let mut covered = 0;
-            for span in packet.timing {
+            for span in packet.timing.iter() {
                 if span.take_start != covered {
                     return Err(Failure::ConsoleWindow);
                 }

@@ -9,10 +9,20 @@ use std::{
     sync::{Arc, atomic::AtomicU8},
 };
 
-const MAX_PACKETS: usize = 1_048_576;
+const MAX_PACKETS: usize = 8_388_608;
+const MAX_RUNS: usize = 1_048_576;
 const MAX_SPANS: usize = 1_048_576;
 
+// Every callback retains its exact device time. Packets sharing a regular
+// layout need only eight bytes each, even if the device clock drifts.
+#[derive(Clone, Copy)]
+struct Entry {
+    run: u32,
+    nanos: u32,
+}
+
 struct Packet {
+    first: usize,
     clock: OutputClock,
     frames: u32,
     spans: Range<usize>,
@@ -23,17 +33,35 @@ struct Packet {
 pub struct OutputClockPacket<'a> {
     pub clock: OutputClock,
     pub frames: u32,
-    pub timing: &'a [TimingSpan],
+    pub timing: PacketTiming<'a>,
+}
+
+/// A regular packet has one projected span. Irregular packets borrow their
+/// original spans, including holes, tempo changes and transport wraps.
+pub enum PacketTiming<'a> {
+    Single(TimingSpan),
+    Spans(&'a [TimingSpan]),
+}
+
+impl std::ops::Deref for PacketTiming<'_> {
+    type Target = [TimingSpan];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Single(span) => std::slice::from_ref(span),
+            Self::Spans(spans) => spans,
+        }
+    }
 }
 
 /// Bounded timing evidence from exactly one recorder reader. Poll and drop on
-/// a non-audio worker. At most 1,048,576 packets and 1,048,576 spans are kept;
+/// a non-audio worker. Device times, layout changes and spans are bounded independently;
 /// exhaustion stops collection and leaves the preceding evidence intact.
 pub struct OutputClockIndex {
     state: Arc<AtomicU8>,
     rate: u32,
     binding: Option<super::BoundSource>,
     packets: Vec<Packet>,
+    entries: crate::timing_pages::TimingPages<Entry>,
     spans: Vec<TimingSpan>,
     terminal: Option<End>,
     failed: Option<OutputClockIndexError>,
@@ -75,6 +103,7 @@ impl OutputClockIndex {
             rate: reader.rate,
             binding: reader.bound_source(),
             packets: Vec::new(),
+            entries: Default::default(),
             spans: Vec::new(),
             terminal: None,
             failed: (reader.drain_count != 0).then_some(OutputClockIndexError::ReaderConsumed),
@@ -89,10 +118,10 @@ impl OutputClockIndex {
         self.binding.as_ref()?.current()
     }
     pub fn len(&self) -> usize {
-        self.packets.len()
+        self.entries.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.packets.is_empty()
+        self.entries.len() == 0
     }
     /// Collection failure or the terminal observed after all accepted packets.
     pub fn completion(&self) -> Result<Option<End>, OutputClockIndexError> {
@@ -114,11 +143,24 @@ impl OutputClockIndex {
         self.terminal = Some(terminal);
     }
     pub fn packet(&self, index: usize) -> Option<OutputClockPacket<'_>> {
-        let packet = self.packets.get(index)?;
+        let entry = self.entries.get(index)?;
+        let packet = self.packets.get(entry.run as usize)?;
+        let mut clock = packet.clock;
+        let spans = self.spans.get(packet.spans.clone())?;
+        let timing = if index == packet.first {
+            PacketTiming::Spans(spans)
+        } else {
+            clock.playback = clock
+                .playback
+                .checked_add(std::time::Duration::from_nanos(u64::from(entry.nanos)))?;
+            let mut span = *spans.first()?;
+            span.timeline_start += (index - packet.first) as u64 * u64::from(packet.frames);
+            PacketTiming::Single(span)
+        };
         Some(OutputClockPacket {
-            clock: packet.clock,
+            clock,
             frames: packet.frames,
-            timing: self.spans.get(packet.spans.clone())?,
+            timing,
         })
     }
 
@@ -175,7 +217,7 @@ impl OutputClockIndex {
         {
             return Err(OutputClockIndexError::InvalidClock);
         }
-        if let Some(previous) = self.packets.last()
+        if let Some(previous) = self.len().checked_sub(1).and_then(|i| self.packet(i))
             && (clock.playback < previous.clock.playback
                 || (clock.playback == previous.clock.playback
                     && previous.clock.offset_frames.checked_add(previous.frames)
@@ -197,21 +239,58 @@ impl OutputClockIndex {
             }
             previous_end = span.take_end;
         }
-        let packet_count = self
-            .packets
-            .len()
-            .checked_add(1)
-            .ok_or(OutputClockIndexError::Capacity)?;
+        let index = self.entries.len();
+        if index >= packet_limit {
+            return Err(OutputClockIndexError::Capacity);
+        }
+        if let Some((run, packet)) = self.packets.iter().enumerate().next_back()
+            && let [span] = timing
+            && let [first] = &self.spans[packet.spans.clone()]
+            && span.take_start == 0
+            && span.take_end == u64::from(frames)
+            && packet.frames == frames
+            && (OutputClock {
+                playback: clock.playback,
+                ..packet.clock
+            }) == clock
+            && let Some(start) = first
+                .timeline_start
+                .checked_add((index - packet.first) as u64 * u64::from(frames))
+            && (TimingSpan {
+                timeline_start: start,
+                ..*first
+            }) == *span
+            && let Some(nanos) = clock
+                .playback
+                .checked_duration_since(packet.clock.playback)
+                .and_then(|elapsed| u32::try_from(elapsed.as_nanos()).ok())
+        {
+            self.entries
+                .try_push(Entry {
+                    run: run as u32,
+                    nanos,
+                })
+                .map_err(|_| OutputClockIndexError::Allocation)?;
+            return Ok(());
+        }
+        let packet_count = self.packets.len() + 1;
         let span_count = self
             .spans
             .len()
             .checked_add(timing.len())
             .ok_or(OutputClockIndexError::Capacity)?;
-        reserve(&mut self.packets, packet_count, packet_limit)?;
+        reserve(&mut self.packets, packet_count, MAX_RUNS)?;
         reserve(&mut self.spans, span_count, span_limit)?;
         let start = self.spans.len();
+        self.entries
+            .try_push(Entry {
+                run: self.packets.len() as u32,
+                nanos: 0,
+            })
+            .map_err(|_| OutputClockIndexError::Allocation)?;
         self.spans.extend_from_slice(timing);
         self.packets.push(Packet {
+            first: index,
             clock,
             frames,
             spans: start..span_count,
@@ -343,13 +422,67 @@ mod tests {
         let retained = index.packet(0).unwrap();
         assert_eq!(retained.clock, clock(0, 0));
         assert_eq!(retained.frames, 4);
-        assert_eq!(retained.timing, &[good]);
+        assert_eq!(&*retained.timing, &[good]);
         index.push(4, &[], Some(clock(0, 4)), 4, 4).unwrap();
         assert!(index.packet(1).unwrap().timing.is_empty());
         assert_eq!(
             index.push(4, &[], Some(clock(0, 0)), 4, 4),
             Err(OutputClockIndexError::InvalidClock)
         );
+    }
+
+    #[test]
+    fn continuous_output_clock_limits_history_growth_over_ninety_minutes() {
+        let (_control, reader) = reader();
+        let mut idx = OutputClockIndex::new(&reader);
+        let mut span = timing(0, 64, 0);
+        let target: u64 = 90 * 60 * 48_000 / 64;
+        for i in 0..target {
+            let at = i * 64;
+            span.timeline_start = at;
+            let mut stamp = clock(0, 0);
+            stamp.playback = StreamInstant::new(
+                10 + (at / 48_000),
+                ((at % 48_000) * 1_000_000_000 / 48_000) as u32,
+            );
+            idx.test_push(64, &[span], stamp).unwrap();
+        }
+        let bytes = idx.packets.capacity() * size_of::<Packet>()
+            + idx.spans.capacity() * size_of::<TimingSpan>()
+            + idx.entries.allocated_bytes();
+        assert!(bytes < 33 * 1024 * 1024, "output index used {bytes} bytes");
+        assert_eq!(
+            idx.len() as u64,
+            target,
+            "retain a continuous 90 minutes at 48k / 64"
+        );
+    }
+
+    #[test]
+    fn retained_packets_keep_clock_gaps_wraps_and_latency_changes_exactly() {
+        let (_control, reader) = reader();
+        let mut index = OutputClockIndex::new(&reader);
+        let mut span = timing(0, 64, 1000);
+        for (i, (nanos, frame, delay)) in [
+            (0, 1000, 0),
+            (1_333_340, 1064, 0),
+            (11_666_612, 1128, 0),
+            (13_000_000, 20, 0),
+            (14_333_333, 84, 7),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let clock = OutputClock {
+                graph_latency_frames: Some(delay),
+                ..clock(nanos, 0)
+            };
+            span.timeline_start = frame;
+            index.test_push(64, &[span], clock).unwrap();
+            let packet = index.packet(i).unwrap();
+            assert_eq!(packet.clock, clock);
+            assert_eq!(&*packet.timing, &[span]);
+        }
     }
 
     #[test]
