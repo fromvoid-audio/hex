@@ -286,7 +286,8 @@ impl PreparedSessionInventory {
                 .track(destination)
                 .ok_or(crate::Invalid("routed Session MIDI track is missing"))?
                 .kind()
-                .routed_session_clip(clip);
+                .routed_session_clip(clip)
+                .map_err(|e| crate::Invalid(e.0))?;
             let prepared = prepare_clip(
                 destination,
                 cell,

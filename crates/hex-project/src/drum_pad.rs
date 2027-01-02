@@ -19,9 +19,9 @@ impl TrackKind {
         }
     }
 
-    fn pad_source(self, original: &crate::MidiSource) -> Arc<crate::MidiSource> {
+    fn pad_source(self, original: &crate::MidiSource) -> Result<Arc<crate::MidiSource>, Invalid> {
         let notes = original
-            .notes()
+            .playback_notes()?
             .iter()
             .filter_map(|note| {
                 let pitch = self.routed_pitch(note.pitch())?;
@@ -31,6 +31,7 @@ impl TrackKind {
             })
             .collect();
         let mut source = original.clone();
+        source.generator = None;
         source.content = Arc::new(crate::MidiContent {
             source_length: original.source_length(),
             notes,
@@ -43,39 +44,39 @@ impl TrackKind {
             *pitch = mapped;
             true
         });
-        Arc::new(source)
+        Ok(Arc::new(source))
     }
 
     /// Control-side compilation view. Ordinary destinations retain the exact
     /// authored source. Pad notes keep their identities, gates and expression.
-    pub fn routed_arrangement(self, original: &Track) -> Cow<'_, Track> {
+    pub fn routed_arrangement(self, original: &Track) -> Result<Cow<'_, Track>, Invalid> {
         if !matches!(self, Self::DrumPad { .. }) || original.midi_clips().is_empty() {
-            return Cow::Borrowed(original);
+            return Ok(Cow::Borrowed(original));
         }
         let mut view = original.clone();
         let mut midi_clips = original.midi_clips().to_vec();
         for clip in &mut midi_clips {
-            clip.source = self.pad_source(clip.source());
+            clip.source = self.pad_source(clip.source())?;
         }
         view.content = crate::TrackContent {
             midi_clips,
             ..Default::default()
         }
         .into();
-        Cow::Owned(view)
+        Ok(Cow::Owned(view))
     }
 
     /// Same key mapping for Console templates, without changing the saved clip.
     pub fn routed_session_clip(
         self,
         original: &crate::SessionMidiClip,
-    ) -> Cow<'_, crate::SessionMidiClip> {
+    ) -> Result<Cow<'_, crate::SessionMidiClip>, Invalid> {
         if !matches!(self, Self::DrumPad { .. }) {
-            return Cow::Borrowed(original);
+            return Ok(Cow::Borrowed(original));
         }
         let mut clip = original.clone();
-        clip.source = self.pad_source(original.source());
-        Cow::Owned(clip)
+        clip.source = self.pad_source(original.source())?;
+        Ok(Cow::Owned(clip))
     }
 }
 

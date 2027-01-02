@@ -102,6 +102,7 @@ impl EditorView {
         let sampler_load_complete = event.sampler_load_complete;
         let sampler_load_succeeded = event.error.is_none();
         self.reconcile_time_duplicate_history(&event);
+        let jam_status = self.observe_jam_placement(&mut event);
         self.observe_graph_solos(&event);
         self.recording
             .audio
@@ -699,6 +700,9 @@ impl EditorView {
                 track_clipboard_completion,
             },
         );
+        if let Some(message) = jam_status {
+            self.status = message;
+        }
         if let Some(transfer) = cell_transfer {
             self.select_transferred_cells(transfer);
         }

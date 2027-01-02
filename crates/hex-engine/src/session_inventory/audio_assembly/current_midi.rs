@@ -183,7 +183,8 @@ impl SessionAssembly {
                 );
             for note in clip
                 .source()
-                .notes()
+                .playback_notes()
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?
                 .iter()
                 .filter(|note| clip.active() && note.active())
             {

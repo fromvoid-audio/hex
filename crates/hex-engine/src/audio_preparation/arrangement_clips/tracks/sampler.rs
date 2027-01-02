@@ -23,7 +23,9 @@ pub(crate) fn compiler_quote(
         .iter()
         .filter(|clip| clip.active())
         .try_fold(0usize, |total, clip| {
-            clip.notes()
+            clip.source()
+                .playback_notes()
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?
                 .iter()
                 .filter(|note| note.active())
                 .try_fold(total, |total, note| {

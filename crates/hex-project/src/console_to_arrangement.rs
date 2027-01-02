@@ -467,13 +467,25 @@ fn midi_placement(midi: &SessionMidiClip, start: BeatTime, length: BeatTime) -> 
 }
 
 impl SessionMidiClip {
+    fn launch_placement(&self, length: BeatTime) -> Result<MidiClip, Invalid> {
+        let mut placement = midi_placement(self, BeatTime::ZERO, length);
+        if self.source.generator().is_some() {
+            Arc::make_mut(&mut placement.source).materialize_generator()?;
+        }
+        Ok(placement)
+    }
+
     /// Number of gates the launch template needs, before expansion or routing.
     pub fn launch_note_count(&self) -> Result<usize, Invalid> {
         let Some(window) = self.content_view() else {
-            return Ok(self.source().notes().len());
+            return Ok(self.source().playback_notes()?.len());
         };
-        let placement = midi_placement(self, BeatTime::ZERO, BeatTime::from_raw(window.length()?));
-        let count = crate::midi::overwrite_occurrence_count(&placement)?;
+        let placement = self.launch_placement(BeatTime::from_raw(window.length()?))?;
+        Self::directed_launch_count(&placement)
+    }
+
+    fn directed_launch_count(placement: &MidiClip) -> Result<usize, Invalid> {
+        let count = crate::midi::overwrite_occurrence_count(placement)?;
         if count > crate::midi_note_capacity() {
             return Err(Invalid("directed midi launch exceeds note capacity"));
         }
@@ -489,8 +501,8 @@ impl SessionMidiClip {
             return Ok(Cow::Borrowed(self));
         };
         let length = BeatTime::from_raw(window.length()?);
-        let placement = midi_placement(self, BeatTime::ZERO, length);
-        let count = self.launch_note_count()?;
+        let placement = self.launch_placement(length)?;
+        let count = Self::directed_launch_count(&placement)?;
         let mut rendered = crate::clip_consolidate::midi_span(vec![&placement], 0, length, count)?;
         let source = Arc::make_mut(&mut rendered.source);
         source.looping = self.source().looping();
