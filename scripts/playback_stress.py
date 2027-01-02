@@ -66,7 +66,7 @@ def check_soak(output):
             if not returned == total > 0:
                 raise ValueError(f"stream buffers missing at {block}")
         if int(timing["above_period"]):
-            print(f"WARNING {block} frames: {timing['above_period']} over budget, "
+            raise ValueError(f"{block} frames: {timing['above_period']} over budget, "
                   f"{timing['playing_above_period']} while playing")
         if not 0 < float(timing["p99_us"]) < float(timing["period_us"]):
             raise ValueError(f"100-track p99 exceeds budget at {block}")
@@ -84,11 +84,16 @@ def check_profile(output, block):
             or not re.search(r"^session_finished .* failed=false .*queue_full: 0, closed: 0, "
                              r"truncated: 0, write_failed: 0, abandoned: 0 ", output, re.M)):
         raise ValueError("worker, diagnostics or coverage failure")
-    if int(data["misses"]) or int(data["late_starts"]) or slow:
-        print(f"WARNING {block} frames: render misses={data['misses']} "
-              f"late starts={data['late_starts']} slow exchanges={slow}")
-    if not 0 < int(data["p99_ns"]) < int(data["budget_ns"]):
-        raise ValueError(f"VST3 p99 exceeds budget at {block}")
+    deadlines = ("misses", "late_starts", "late_deliveries")
+    if any(key not in data for key in deadlines):
+        raise ValueError(f"incomplete delivery timing at {block}")
+    if any(int(data[key]) for key in deadlines):
+        raise ValueError(f"{block} frames: render misses={data['misses']} "
+                         f"late starts={data['late_starts']} late deliveries={data['late_deliveries']} "
+                         f"slow exchanges={slow}")
+    p99, peak, budget = (int(data.get(k, 0)) for k in ("p99_ns", "max_ns", "budget_ns"))
+    if not 0 < p99 <= peak <= budget or p99 == budget:
+        raise ValueError(f"VST3 timing is incomplete or exceeds budget at {block}")
 
 
 def check_switch_profile(output, phase, observed):

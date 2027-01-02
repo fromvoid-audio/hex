@@ -359,6 +359,11 @@ fn verify_take(control: &mut Control, rate: u32, on: u64, off: u64, pitch: u8, p
 }
 
 fn play(rate: u32, quantum: usize, changes: u64) -> usize {
+    play_mix(rate, quantum, changes, false)
+}
+
+fn play_mix(rate: u32, quantum: usize, changes: u64, paced: bool) -> usize {
+    let mut consumer = paced.then(|| deadline::Consumer::new(rate, quantum));
     let _serial = serial();
     let Set {
         wav: _file,
@@ -508,6 +513,9 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
                 input.set_key(0, None).unwrap();
             }
             let clock = interface.clock(at);
+            if let Some(c) = &mut consumer {
+                c.next();
+            }
             let mut timer = Timer::begin(at);
             let counts = allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|callback, _| {
@@ -520,6 +528,9 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
                     callback.finish_midi_recording_quantum(true);
                 })
             });
+            if let Some(c) = &mut consumer {
+                c.delivered(timer.start);
+            }
             samples.push(timer.finish());
             assert_eq!(
                 (
@@ -587,7 +598,11 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
                 }
             }
             at += quantum as u64;
-            assert_eq!(control.status.performance_frame.load(Acquire), at);
+            let position = control.status.performance_frame.load(Acquire);
+            if let Some(c) = &mut consumer {
+                c.observe(position == at);
+            }
+            assert_eq!(position, at);
         }
         assert_eq!(seen, backing, "lost a track at {boundary}");
         assert_eq!(control.status.consumed_command.load(Acquire), ticket);
@@ -620,7 +635,11 @@ fn play(rate: u32, quantum: usize, changes: u64) -> usize {
     );
     verify_take(&mut control, rate, on, off, 67, &printed);
     assert_eq!(peak_routes, backing.len() + 3);
-    let misses = report(rate, quantum, changes, samples);
+    let misses = if let Some(c) = consumer {
+        c.report(0)
+    } else {
+        report(rate, quantum, changes, samples)
+    };
     control.stop();
     assert!(control.retire_audio_candidate_domain(token));
     control.request_shutdown();
@@ -663,6 +682,12 @@ fn live_set_routes_48000() {
 #[ignore = "extended optimized live set profile"]
 fn live_set_thousand_scenes() {
     deadline::qualify(play);
+}
+
+#[test]
+#[ignore = "optimized continuous output timing with live scene changes"]
+fn live_paced_native() {
+    deadline::qualify_continuous(|rate, quantum, changes| play_mix(rate, quantum, changes, true));
 }
 
 crate::include_vst3_sdk_tests! {
