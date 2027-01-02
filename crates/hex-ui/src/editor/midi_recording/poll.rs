@@ -7,6 +7,7 @@ impl EditorView {
             return Ok(false);
         }
         self.validate_recording_scene()?;
+        let punch = self.arrangement_punch();
         let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
@@ -134,7 +135,10 @@ impl EditorView {
                             .midi_begin(target)
                             .inspect_err(|_| audio.control.cancel_console_loop())
                     }),
-                (None, None, None) => audio.control.midi_begin(target),
+                (None, None, None) => match punch {
+                    Some(start) => audio.control.midi_begin_after_count(target, start),
+                    None => audio.control.midi_begin(target),
+                },
                 _ => Err("console recording target changed"),
             }
         };

@@ -489,6 +489,14 @@ impl SessionPlayback {
         self.active_capture_binding()
             .is_some_and(|binding| binding.take_id == take_id)
     }
+    pub(crate) fn has_recording_monitor(&self) -> bool {
+        self.live_input
+            .computer_keyboard
+            .as_ref()
+            .is_some_and(|k| k.has_recording_monitor())
+            || self.foreign_arrangement.has_recording_monitor()
+    }
+
     pub(crate) fn midi_capture_active(&self) -> bool {
         self.live_input
             .computer_keyboard

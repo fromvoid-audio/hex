@@ -524,6 +524,15 @@ impl super::EditorView {
                 cx.stop_propagation();
                 return;
             }
+            // The output may have accepted Play since the last editor poll.
+            // Admit a ready take before publishing this first physical edge.
+            if !event.is_held
+                && NOTE_KEYS.contains(&key)
+                && !self.midi_editor.recorder.blocks_edits()
+                && self.starting_arrangement_midi()
+            {
+                self.try_begin_normal_record_capture();
+            }
             let deferred_audition = if !event.is_held && NOTE_KEYS.contains(&key) {
                 self.pause_midi_audition_for_keyboard()
             } else {

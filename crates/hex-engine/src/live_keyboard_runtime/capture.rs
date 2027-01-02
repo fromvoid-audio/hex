@@ -3,6 +3,16 @@ use super::*;
 use crate::midi_capture::*;
 
 impl ComputerKeyboardRuntime {
+    pub(crate) fn has_recording_monitor(&self) -> bool {
+        !self.lease_detached
+            && !self.faulted
+            && self.capture.is_some()
+            && !self.midi_capture_active()
+            && self.input.lease().is_some_and(|input| {
+                input.is_output_bound() && !input.is_cancelled() && !input.is_note_audition()
+            })
+    }
+
     pub(crate) fn midi_capture_active(&self) -> bool {
         self.capture
             .as_ref()
@@ -333,6 +343,32 @@ mod tests {
             route: MidiCaptureRoute::Arrangement,
         }
     }
+    #[test]
+    fn stopped_start_keeps_an_armed_monitor_but_seeks_and_stop_revoke_it() {
+        for hardware in [false, true] {
+            for terminal in [PlaybackCommand::Stop, PlaybackCommand::Seek(0)] {
+                let (_, _, _, input, mut runtime) = setup(hardware);
+                runtime.apply(PlaybackCommand::Pause);
+                assert!(!input.is_cancelled());
+                runtime
+                    .try_apply_declicked_action(crate::PlaybackAction::Transport(
+                        PlaybackCommand::PlayFromWithNoteChase {
+                            frame: 0,
+                            note_chase: crate::NoteChase::On,
+                            fade: crate::PlaybackStartFade::PreserveOnset,
+                        },
+                    ))
+                    .unwrap();
+                assert!(
+                    !input.is_cancelled(),
+                    "starting transport discarded the prepared monitor"
+                );
+                runtime.apply(terminal);
+                assert!(input.is_cancelled());
+            }
+        }
+    }
+
     #[test]
     fn arming_preserves_preheld_phase_and_short_new_press_survives_ack_delay() {
         let (project, track, clock, input, mut runtime) = setup(false);
