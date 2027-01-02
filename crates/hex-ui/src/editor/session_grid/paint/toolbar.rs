@@ -129,18 +129,10 @@ impl EditorView {
                 "session-stop-track",
                 cx.listener(move |view, _, _, cx| {
                     if let (Some(track), Some(revision)) = (selected_track, revision)
-                        && view.session_callback_current(revision, generation)
+                        && view.session_identity_current(revision, generation)
+                        && !view.finish_cell_recording_on(track)
                     {
-                        view.queue_session_command(
-                            with_quantization(
-                                SessionPlaybackCommand::StopTrack {
-                                    track,
-                                    quantization: LaunchQuantization::Immediate,
-                                },
-                                view.session_grid.quantization,
-                            ),
-                            revision,
-                        );
+                        view.stop_console_track(track, revision);
                     }
                     cx.notify();
                 }),
@@ -152,7 +144,7 @@ impl EditorView {
                 "session-stop-all",
                 cx.listener(move |view, _, _, cx| {
                     if let Some(revision) = revision
-                        .filter(|revision| view.session_callback_current(*revision, generation))
+                        .filter(|revision| view.session_identity_current(*revision, generation))
                     {
                         view.queue_session_command(
                             with_quantization(
@@ -174,7 +166,7 @@ impl EditorView {
                 "session-back-arrangement",
                 cx.listener(move |view, _, _, cx| {
                     if let Some(revision) = revision
-                        .filter(|revision| view.session_callback_current(*revision, generation))
+                        .filter(|revision| view.session_identity_current(*revision, generation))
                     {
                         view.queue_session_command(
                             with_quantization(
@@ -185,8 +177,8 @@ impl EditorView {
                             ),
                             revision,
                         );
+                        view.set_mode_revealing_track(EditorMode::Arrangement);
                     }
-                    view.set_mode_revealing_track(EditorMode::Arrangement);
                     cx.notify();
                 }),
             ));
