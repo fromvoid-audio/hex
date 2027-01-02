@@ -21,7 +21,7 @@ impl Control {
         let MidiCaptureRoute::SessionMidi { clip, origin, .. } = target.capture.route else {
             return Err(Invalid("overdub requires a sounding console clip"));
         };
-        let mut take = Take::new(
+        let mut take = Take::pending(
             self.rate,
             target.capture.track.value(),
             scene,

@@ -32,7 +32,7 @@ impl Control {
             Input::Midi(id, replay) => (Some(id), None, Some(replay)),
             Input::Audio(reader) => (None, Some(reader), None),
         };
-        let mut take = Take::new(
+        let mut take = Take::pending(
             self.rate,
             request.track,
             request.scene,
