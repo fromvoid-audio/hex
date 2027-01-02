@@ -73,7 +73,7 @@ def profiles(log, hosted=False):
                 raise ValueError(f"incomplete peak callback at {rate}/{block}: {peak}")
             if hosted:
                 if not (p["calls"] == p["blocks"]
-                        and 0 < p["wait_p50_ns"] <= p["wait_p99_ns"] <= p["wait_max_ns"]):
+                        and 0 < p["wait_p50_ns"] <= p["wait_p99_ns"] <= p["wait_max_ns"] <= 2 * budget):
                     raise ValueError(f"incomplete worker timing at {rate}/{block}: {p}")
             elif not (p["routes_peak"] == 24 and p["starved_callbacks"] == 0
                     and 0 < p["midi_peak"] <= p["midi_capacity"]
@@ -84,6 +84,22 @@ def profiles(log, hosted=False):
         except KeyError as error:
             raise ValueError(f"missing measurement {error}") from error
     return combined
+
+
+def delivery(log, hosted):
+    """No worker catch-up between callbacks. Check the two-quantum bridge at consumption."""
+    result = rows(log, "live_delivery")
+    if len(result) != 2:
+        raise ValueError("expected two continuous delivery profiles")
+    for row, (rate, frames) in zip(result, [(44_100, 128), (48_000, 64)]):
+        blocks = rate // frames
+        expected = dict(rate=rate, frames=frames, blocks=blocks, bridge=2 if hosted else 0,
+                        checked=blocks - int(hosted), late_starts=0, late_outputs=0, missing=0,
+                        concealed=0)
+        if (any(row.get(key) != value for key, value in expected.items())
+                or not 0 < row.get("max_ns", 0) <= frames * 1_000_000_000 // rate):
+            raise ValueError(f"unqualified continuous output at {rate}/{frames}: {row}")
+    return result
 
 
 def source():
@@ -140,6 +156,8 @@ def exercise(binaries, execute):
         "verified_stream_through_native_return_effect_keeps_compensated_pcm",
     ], ignored=True)
     run("mixed_worker", binaries["mixed_worker"], worker, ignored=True)
+    run("paced_native", binaries["audio"], ["live_set::live_paced_native"], ignored=True)
+    run("paced_worker", binaries["mixed_worker"], ["live_set::hosted::live_paced_worker"], ignored=True)
     run("history", binaries["session"], [
         "a_long_set_keeps_every_applied_change_and_one_undo",
         "a_jam_starting_on_a_later_pass_retains_the_running_audio_phase",
@@ -259,7 +277,7 @@ def main():
         record = dict(name=name, command=command, log=f"{name}.log", status="incomplete")
         env = os.environ.copy()
         hosted_mix = name in ("mixed_worker", "prepared_worker")
-        if hosted_mix:
+        if hosted_mix or name == "paced_worker":
             record["environment"] = {"HEX_ORIGINAL_INSTANCE_VARIANT": "127"}
             env.update(record["environment"])
         evidence["runs"].append(record)
@@ -276,6 +294,8 @@ def main():
             if hosted_mix or name in ("first", "repeat", "prepared_native"):
                 record_callbacks(output, record)
                 record["profiles"] = profiles(output, hosted=hosted_mix)
+            if name in ("paced_native", "paced_worker"):
+                record["delivery"] = delivery(output, hosted=name == "paced_worker")
             if name == "rapid":
                 expected = dict(batches=64, cells=1024, notes=1024, cuts=960, finishes=64, wraps=64)
                 if rows(output, "live_recording") != [expected]:
