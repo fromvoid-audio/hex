@@ -192,6 +192,7 @@ impl EditorView {
                 return;
             }
         };
+        reader.set_interface_destination(binding.track.value());
         if let Some(scene) = binding.cell
             && let Err(error) = audio.control.arm_console_audio(
                 binding.track.value(),

@@ -4,7 +4,7 @@
 
 use super::{End, FRAMES, LiveWaveform, Reader, Source, TakeWaveform, TimingSpan, timing};
 use std::{
-    fs::{File, OpenOptions},
+    fs::OpenOptions,
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+pub mod recovery;
 pub(crate) mod scene;
 pub use scene::spawn_scene_writer;
 
@@ -300,6 +301,14 @@ fn write_bounded(
             .create_new(true)
             .open(&path)?;
         write_open_header(&mut file, rate)?;
+        let file = recovery::TakeFile::new(
+            file,
+            &path,
+            rate,
+            Some(source),
+            reader.console.as_ref(),
+            reader.input_offset,
+        )?;
         let sink = super::live_writer::Sink::new(file, reader.console.as_ref())?;
         files.push((source, path, sink));
     }
@@ -335,6 +344,7 @@ fn write_bounded(
                     return;
                 };
                 let result = sink.submit(written, samples, |file| {
+                    file.timeline(clock.first().map(|span| span.timeline_start));
                     let bytes = encode_frames(samples, &mut encoded);
                     #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
                     {
@@ -429,7 +439,9 @@ fn write_bounded(
             failure.get_or_insert(error);
             continue;
         }
-        if written != 0 {
+        if written == 0 {
+            recovery::clear(&path)?;
+        } else {
             takes.push(Take {
                 source,
                 path,
@@ -441,6 +453,11 @@ fn write_bounded(
     }
     if let Some(error) = failure {
         return Err(error);
+    }
+    if end == End::Stopped && write_error.is_none() {
+        for take in &takes {
+            recovery::clear(&take.path)?;
+        }
     }
     Ok(Takes {
         takes,
@@ -458,7 +475,10 @@ pub(crate) fn encode_frames<'a>(frames: &[[f32; 2]], scratch: &'a mut [u8]) -> &
     bytes
 }
 
-fn finalize(file: &mut File, rate: u32, written: u64) -> io::Result<()> {
+fn finalize(file: &mut recovery::TakeFile, rate: u32, written: u64) -> io::Result<()> {
+    // Preserve the WAV close attempt even when the checkpoint disk is full.
+    let journal = file.finish_data(written);
+    let file = &mut file.wav;
     let len = written
         .checked_mul(FRAME_BYTES)
         .and_then(|bytes| HEADER.checked_add(bytes))
@@ -473,7 +493,7 @@ fn finalize(file: &mut File, rate: u32, written: u64) -> io::Result<()> {
     write_fault::finalize_sync(file)?;
     #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
     file.sync_all()?;
-    Ok(())
+    journal
 }
 
 // The fault is armed on the recording worker, never on the audio callback.
@@ -505,7 +525,7 @@ pub(super) mod write_fault {
     }
 
     pub(super) fn packet(
-        file: &mut File,
+        file: &mut impl Write,
         layer: usize,
         written: u64,
         bytes: &[u8],

@@ -349,8 +349,16 @@ fn disconnected_scene_preserves_every_confirmed_prefix_without_a_complete_result
     assert_eq!(scene.confirmed_frames(), 46);
     assert!(files.finish(end).is_err());
     assert!(control.queue_console(Quarter).is_err());
+    let incomplete = sample_recording::recovery::discover(dir.path());
+    assert_eq!(incomplete.len(), 5);
     for (track, _) in previews(&scene.output) {
         let path = dir.join(format!("track-{track}.wav"));
+        let receipt = incomplete.iter().find(|r| r.path == path).unwrap();
+        assert_eq!(
+            (receipt.track, receipt.scene, receipt.anchor, receipt.frames),
+            (Some(track), Some(4), Some(ORIGIN + START), 46)
+        );
+        assert_eq!(receipt.external, track >= 10);
         let decoded =
             hex_media::decode_wav_file(&path, hex_media::Limits::new(8192, 1024)).unwrap();
         assert_eq!(decoded.audio().frames().len(), 46);
@@ -443,7 +451,9 @@ fn no_clock_progress_releases_the_scene_and_closes_every_file() {
             .load(std::sync::atomic::Ordering::Acquire)
     );
     assert!(control.queue_console(Quarter).is_err());
+    assert!(sample_recording::recovery::discover(dir.path()).is_empty());
     for (track, _) in waves {
+        assert!(!dir.join(format!("track-{track}.hextake")).exists());
         let wav = std::fs::read(dir.join(format!("track-{track}.wav"))).unwrap();
         assert_eq!(wav.len(), 44);
         assert_eq!(wav[40..], [0; 4]);
@@ -492,6 +502,13 @@ fn the_coordinator_waits_for_both_callbacks_and_finalizes_the_exact_window() {
     finish_worker(Custody::default(), None, &shared);
     let batch = worker.join().unwrap().unwrap();
     assert_eq!(batch.takes.len(), 5);
+    assert!(sample_recording::recovery::discover(dir.path()).is_empty());
+    assert!(
+        batch
+            .takes
+            .iter()
+            .all(|t| !t.path.with_extension("hextake").exists())
+    );
     for (take, (track, wave)) in batch.takes.iter().zip(waves) {
         assert_eq!(take.frames, END - START);
         assert_eq!(take.source, sample_recording::Source::Track(track));

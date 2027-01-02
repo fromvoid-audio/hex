@@ -23,6 +23,7 @@ pub use hex_engine::OutputCaptureId;
 use hex_engine::OutputCaptureId::{Return, Track};
 pub use live_writer::ConsoleWriterStatus;
 pub use takes::console_file_bytes;
+pub use takes::recovery;
 
 pub(crate) mod console;
 pub(crate) mod live_writer;
@@ -173,6 +174,7 @@ pub struct Reader {
     rate: u32,
     binding: Option<BoundSource>,
     drain_count: u64,
+    pub(crate) interface_destination: Option<u64>,
 }
 
 pub(crate) struct Callback {
@@ -424,6 +426,7 @@ impl Control {
             rate: self.rate,
             binding: binding.map(BoundSource),
             drain_count: 0,
+            interface_destination: None,
         })
     }
 
@@ -465,6 +468,11 @@ impl Control {
 }
 
 impl Reader {
+    /// Keep the physical track identity with the clock until its writer opens.
+    pub fn set_interface_destination(&mut self, track: u64) {
+        self.interface_destination = Some(track);
+    }
+
     /// Align a single live instrument tap with the notes recorded from its
     /// keyboard. The note clock subtracts the output latency. The samples reach
     /// the tap later, after the generator, effects and first compensated edge.
@@ -913,11 +921,12 @@ impl Callback {
                 }
                 if active.print_main_latency > 0
                     && let Some(length) = take.length()
+                    && active.captured.saturating_add(captured as u64)
+                        > length.saturating_sub(u64::from(active.print_main_latency))
+                    && let Some(bundle) = self.console.active.as_ref()
                 {
-                    // After the final in-window sample reaches the tap, the
-                    // instrument can already be playing the next loop. Keep
-                    // the grid length without printing those attacks twice.
-                    let end = length.saturating_sub(u64::from(active.print_main_latency));
+                    let end = length
+                        .saturating_sub(bundle.source.print_overlap(active.print_main_latency));
                     let keep = end.saturating_sub(active.captured).min(captured as u64) as usize;
                     if keep < captured {
                         // Only the instrument's sole routed layer is paired.
