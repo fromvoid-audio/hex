@@ -709,6 +709,10 @@ fn full_disk_mid_packet_preserves_the_common_recorded_prefix() {
     assert_eq!(batch.takes.len(), 2);
     for (take, value) in batch.takes.iter().zip([[0.25, 0.0], [0.0, -0.5]]) {
         assert_eq!(take.frames, 64);
+        assert!(
+            take.path.with_extension("hextake").is_file(),
+            "the confirmed track prefix has no recovery record"
+        );
         let wav =
             hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
         assert_eq!(wav.audio().frames(), &[value; 64]);
@@ -775,6 +779,20 @@ fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_re
             panic!("expected track")
         };
         let first_path = destination.join(format!("track-{}.wav", first.value()));
+        assert!(
+            first_path.with_extension("hextake").is_file(),
+            "a failed close must identify the take on reopen"
+        );
+        let incomplete = recovery::inspect(&first_path.with_extension("hextake")).unwrap();
+        assert_eq!(
+            (incomplete.track, incomplete.frames),
+            (Some(first.value()), 64)
+        );
+        let copy = destination.join("recovered.wav");
+        incomplete.recover_to(&copy).unwrap();
+        assert!(incomplete.recover_to(&copy).is_err());
+        let wav = hex_media::decode_wav_file(&copy, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames(), &[[0.25, 0.0]; 64]);
         let original = std::fs::read(&first_path).unwrap();
         let (recovered, report) =
             hex_media::recover_wav_file(&first_path, hex_media::Limits::new(8192, 512)).unwrap();
@@ -790,6 +808,11 @@ fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_re
         let path = destination.join(format!("track-{}.wav", second.value()));
         let wav = hex_media::decode_wav_file(&path, hex_media::Limits::new(8192, 512)).unwrap();
         assert_eq!(wav.audio().frames(), &[[0.0, -0.5]; 64]);
+        let incomplete = recovery::inspect(&path.with_extension("hextake")).unwrap();
+        assert_eq!(
+            (incomplete.track, incomplete.frames),
+            (Some(second.value()), 64)
+        );
         assert_eq!(std::fs::metadata(path).unwrap().len(), 44 + 64 * 8);
         assert!(destination.is_dir());
         assert_eq!(std::fs::read(&project_path).unwrap(), b"original project");

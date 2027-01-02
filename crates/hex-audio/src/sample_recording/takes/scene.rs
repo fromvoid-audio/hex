@@ -96,7 +96,7 @@ struct Lane {
     track: u64,
     take: Arc<console::Take>,
     path: PathBuf,
-    sink: Sink<File>,
+    sink: Sink<recovery::TakeFile>,
     preview: LiveWaveform,
     submitted: u64,
 }
@@ -130,6 +130,11 @@ impl SceneFiles {
                 .create_new(true)
                 .open(&path)?;
             write_open_header(&mut file, rate)?;
+            let source = reader
+                .sources()
+                .contains(&Source::Track(track))
+                .then_some(Source::Track(track));
+            let file = recovery::TakeFile::new(file, &path, rate, source, Some(take), 0)?;
             let sink = Sink::new(file, Some(take))?;
             files.push(Lane {
                 track,
@@ -255,6 +260,9 @@ impl SceneFiles {
         }
         if let Some(error) = failure {
             return Err(error);
+        }
+        for take in &takes {
+            recovery::clear(&take.path)?;
         }
         Ok(Takes {
             takes,

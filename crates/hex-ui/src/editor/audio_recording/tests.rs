@@ -2342,6 +2342,75 @@ fn exercise_recorded_slots(cx: &mut TestAppContext, alternate: bool) {
 }
 
 #[gpui::test]
+fn incomplete_audio_reopens_and_click_saves_only_a_verified_copy(cx: &mut TestAppContext) {
+    let root = crate::test_temp::TestTempDir::new("hex-audio-recovery");
+    std::fs::write(root.join(".hex-project"), []).unwrap();
+    let document = root.join("set.hex");
+    let source = hex_session::service::sample_take_root(Some(&document)).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    let wav = source.join("audio-take-1.wav");
+    hex_audio::sample_recording::recovery::interrupt_fixture(&wav, 13).unwrap();
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "input".into(),
+            },
+        )],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::SaveNew(document.clone())))
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        cx.run_until_parked();
+        if editor.update(cx, |view, cx| {
+            view.tick(cx);
+            assert!(view.error.is_none(), "{:?}", view.error);
+            view.state.as_ref().unwrap().document_path.as_ref() == Some(&document)
+                && view.interrupted_take_status().is_some()
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |view, _| {
+        let (label, detail) = view.interrupted_take_status().unwrap();
+        assert!(label.contains("incomplete · track 13"));
+        assert!(detail.contains("64 frames"));
+        view.state.as_ref().unwrap().revision
+    });
+    for destination in [None, Some(root.join("copy.wav"))] {
+        let action = visual.debug_bounds("incomplete-audio-take").unwrap();
+        visual.simulate_click(action.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.did_prompt_for_new_path());
+        visual.simulate_new_path_selection(|_| destination.clone());
+        visual.run_until_parked();
+        assert!(wav.is_file());
+        assert_eq!(
+            wav.with_extension("hextake").is_file(),
+            destination.is_none()
+        );
+    }
+    assert_eq!(
+        std::fs::metadata(root.join("copy.wav")).unwrap().len(),
+        44 + 512
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, before);
+        assert!(view.interrupted_take_status().is_none());
+    });
+}
+
+#[gpui::test]
 fn play_on_record_waits_for_the_armed_interface_before_advancing(cx: &mut TestAppContext) {
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,

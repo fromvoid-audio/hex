@@ -459,6 +459,32 @@ struct InputWriterControl<'a> {
     stop_timeout: Duration,
 }
 
+// Find the exact timeline position of the first retained input sample.
+// Never extrapolate across an unobserved callback or a transport loop.
+fn interface_anchor(input: &InputCapture, index: &OutputClockIndex) -> Option<u64> {
+    let block = input.prefetched.as_ref()?;
+    (0..index.len()).find_map(|i| {
+        let packet = index.packet(i)?;
+        let clock = packet.clock;
+        let output = u64::from(clock.offset_frames) + u64::from(clock.graph_latency_frames?);
+        let at = u64::try_from(
+            timeline_overlap::frame_offset(
+                input.source().1.sample_rate,
+                block.stamp,
+                u64::from(block.offset_frames),
+                clock.playback,
+                output,
+            )
+            .ok()?,
+        )
+        .ok()?;
+        packet.timing.iter().find_map(|span| {
+            let relative = at.checked_sub(span.take_start)?;
+            (at < span.take_end).then(|| span.timeline_start.checked_add(relative))?
+        })
+    })
+}
+
 fn run_input_writer(
     mut input: InputCapture,
     output: &mut Reader,
@@ -519,7 +545,13 @@ fn run_input_writer(
         )
     } else {
         let (tx, display) = origin.map(Preview::channel).unzip();
-        (tx.map(PreviewSender::Arrangement), display)
+        let destination = output
+            .interface_destination
+            .map(|id| (id, interface_anchor(&input, index)));
+        (
+            tx.map(|queue| PreviewSender::Arrangement(queue, destination)),
+            display,
+        )
     };
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
@@ -630,6 +662,11 @@ pub(super) fn finish_output_stop(
                         && let Err(reason) = console_clock::verify(origin, recording, &take, &index)
                     {
                         return failure(path, Some(take), reason);
+                    }
+                    if (output.interface_destination.is_some() || output.console.is_some())
+                        && let Err(error) = crate::sample_recording::recovery::clear(&path)
+                    {
+                        return failure(path, Some(take), CoordinatedFailure::InputWrite(error));
                     }
                     return CoordinatedOutcome::Completed {
                         path,

@@ -34,6 +34,10 @@ impl Take {
         self.audio_lane().is_some()
     }
 
+    pub(in crate::sample_recording) fn recorded_scene(&self) -> u64 {
+        self.cell.scene
+    }
+
     pub(in crate::sample_recording) fn scene_track(&self) -> u64 {
         self.cell.track
     }
