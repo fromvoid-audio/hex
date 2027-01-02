@@ -227,6 +227,8 @@ impl EditorView {
                 .cell_recording
                 .is_none_or(|take| take.step.reservation().is_none())
             && (!self.cell_take_runs() || self.cell_take_prepares())
+            // The input can already have crossed the line since the last poll.
+            && self.audio.as_ref().is_none_or(|a| a.control.console_punch().is_none())
         {
             self.cancel_cell_recording();
             return true;

@@ -257,7 +257,7 @@ impl EditorView {
             "session-cancel-pending",
             cx.listener(move |view, _, _, cx| {
                 if let Some(revision) = revision
-                    && view.session_callback_current(revision, generation)
+                    && view.session_identity_current(revision, generation)
                 {
                     view.queue_session_command(
                         SessionPlaybackCommand::CancelPending { track: None },
