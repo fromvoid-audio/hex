@@ -187,6 +187,51 @@ fn record_admits_the_current_armed_track_after_an_equivalent_comparison(cx: &mut
 }
 
 #[gpui::test]
+fn rolling_punch_during_monitor_retirement_never_starts_a_late_take(cx: &mut TestAppContext) {
+    let mut f = arm_monitor_fixture(cx, false);
+    f.editor.update(cx, |view, _| {
+        view.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(hex_engine::PlaybackCommand::Play)
+            .unwrap();
+    });
+    let mut block = [[0.0; 2]; 64];
+    f.backend.render(&mut block).unwrap();
+    f.editor.update(cx, |view, _| {
+        view.toggle_normal_record();
+        assert!(view.recording.audio.record_after_monitor.is_some());
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        f.backend.render(&mut block).unwrap();
+        let finished = f.editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            if view.recording.audio.record_after_monitor.is_some() {
+                return false;
+            }
+            assert!(!view.recording.audio.blocks_edits());
+            assert!(!view.recording.mode.normal_record_enabled());
+            assert!(
+                view.error
+                    .as_ref()
+                    .is_some_and(|e| e.contains("not ready at the punch")),
+                "{:?}",
+                view.error
+            );
+            assert!(view.audio_status().unwrap().playing.load(Acquire));
+            true
+        });
+        if finished {
+            break;
+        }
+        assert!(Instant::now() < deadline, "monitor did not retire");
+        std::thread::yield_now();
+    }
+}
+
+#[gpui::test]
 fn stopped_input_monitor_opens_after_an_equivalent_device_comparison(cx: &mut TestAppContext) {
     let fixture = monitor_after_equivalent_comparison(cx);
     let refused = fixture.editor.update(cx, |view, _| {

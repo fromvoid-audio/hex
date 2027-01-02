@@ -45,8 +45,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use monitor::{InputMonitor, InputMonitorEnd, MonitorCapture};
 use rtrb::{Consumer, Producer, RingBuffer};
 pub use setup::{
-    MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob, check_selected_input,
-    spawn_monitor_input_setup, spawn_selected_take_setup,
+    ArmedInput, MonitorInputSetupJob, PreparedMonitorInput, PreparedTake, TakeSetupJob,
+    check_selected_input, spawn_monitor_input_setup, spawn_selected_take_setup,
 };
 use std::{
     fmt,

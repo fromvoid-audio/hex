@@ -388,7 +388,11 @@ impl EditorView {
                     .audio_status()
                     .is_some_and(|s| !s.playing.load(Acquire))
                 && self.desired_playing(false);
-            if !waiting_for_play {
+            let waiting_for_input = self.starting_arrangement_input()
+                && !self.recording.audio.blocks_edits()
+                && self
+                    .desired_playing(self.audio_status().is_some_and(|s| s.playing.load(Acquire)));
+            if !waiting_for_play && !waiting_for_input {
                 self.release_cell_start();
             }
         }

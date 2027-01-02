@@ -91,7 +91,7 @@ impl Drop for CoordinatedJob {
     }
 }
 
-/// Start one coordinator with an unstarted input and a newly reserved output
+/// Start one coordinator with an unstarted or internally primed input and a bound output
 /// reader bound to the exact applied output source. Output must actually deliver
 /// enough timed history for the applied graph delay before input writing starts.
 /// The requested file must not exist; no project or clock authority is inferred.
@@ -171,10 +171,9 @@ pub(super) fn spawn_with_writer_start(
     + 'static,
     initially_permitted: bool,
 ) -> io::Result<CoordinatedJob> {
-    if !matches!(
-        InputCapture::phase(&input),
-        InputPhase::Opening | InputPhase::Ready
-    ) {
+    let phase = input.phase();
+    let primed = phase == InputPhase::Capturing && input.prefetched.is_some();
+    if !primed && !matches!(phase, InputPhase::Opening | InputPhase::Ready) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "input capture has already started or stopped",
@@ -274,6 +273,9 @@ fn prepare_output_history(
             Ok(Some(end)) => return Err(CoordinatedFailure::OutputStopped(end)),
             Ok(None) => {}
         }
+        if index.is_empty() && output.interface_count.is_some() {
+            input.keep_count_in_history();
+        }
         while checked < index.len() {
             let Some(packet) = index.packet(checked) else {
                 output.stop();
@@ -350,7 +352,7 @@ fn drain_same_clock_preroll(
         output.stop();
         return Err(CoordinatedFailure::OutputLatencyUnavailable);
     };
-    let mut order = PrerollOrder::default();
+    let mut order = PrerollOrder::starting_at(input.prefetched.as_ref().map_or(0, |p| p.sequence));
     loop {
         let seen = signals.wake.snapshot();
         if signals.ready.load(Acquire) & 2 != 0 {
@@ -376,7 +378,7 @@ fn drain_same_clock_preroll(
             _ => {}
         }
         match input.read_block() {
-            Ok(Some(block)) => {
+            Ok(Some(mut block)) => {
                 let count = block.frames;
                 if !order.accept(&block) {
                     output.stop();
@@ -395,15 +397,21 @@ fn drain_same_clock_preroll(
                         return Err(CoordinatedFailure::PrerollClock(error));
                     }
                 };
-                if distance >= 0 {
-                    input.prefetched = Some(block);
-                    return Ok(());
-                }
-                let Some(total) = input.preroll_frames.checked_add(count as u64) else {
+                // An input callback can straddle the first audible output
+                // frame. Keep its suffix with the original clock and sequence.
+                let skip = distance.saturating_neg().clamp(0, count as i128) as usize;
+                let Some(total) = input.preroll_frames.checked_add(skip as u64) else {
                     output.stop();
                     return Err(CoordinatedFailure::InvalidPreroll);
                 };
                 input.preroll_frames = total;
+                if skip < count {
+                    block.pcm.copy_within(skip..count, 0);
+                    block.offset_frames += skip as u32;
+                    block.frames -= skip;
+                    input.prefetched = Some(block);
+                    return Ok(());
+                }
             }
             Ok(None) => {}
             Err(reason) => {
@@ -695,17 +703,21 @@ fn coordinate(
 ) -> CoordinatedOutcome {
     let stop = input.stop_handle_on_control();
     let mut index = OutputClockIndex::new(&output);
-    if !output.ready() {
+    let primed = input.prefetched.is_some() && output.clock_admitted();
+    if !primed && !output.ready() {
         return failure(path, None, CoordinatedFailure::OutputNotReady);
     }
     let prepare_start = Instant::now();
+    let prepare_timeout = timeouts.prepare.saturating_add(Duration::from_secs_f64(
+        output.interface_count.unwrap_or(0) as f64 / f64::from(output.sample_rate()),
+    ));
     if let Err(reason) = prepare_output_history(
         &mut input,
         &mut output,
         &mut index,
         &signals,
         prepare_start,
-        timeouts.prepare,
+        prepare_timeout,
     ) {
         return failure(path, None, reason);
     }
@@ -726,7 +738,7 @@ fn coordinate(
             &mut index,
             &signals,
             prepare_start,
-            timeouts.prepare,
+            prepare_timeout,
         )
     {
         return failure(path, None, reason);

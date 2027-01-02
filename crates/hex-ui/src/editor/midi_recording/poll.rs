@@ -8,6 +8,11 @@ impl EditorView {
         }
         self.validate_recording_scene()?;
         let punch = self.arrangement_punch();
+        let interface = self
+            .midi_editor
+            .recorder
+            .paired_audio
+            .is_some_and(|track| self.armed_interface() == Some(track));
         let route_snapshot = self.current_route_snapshot();
         let binding = self
             .midi_editor
@@ -131,6 +136,9 @@ impl EditorView {
                             .midi_begin(target)
                             .inspect_err(|_| audio.control.cancel_console_loop())
                     }),
+                (None, None, None) if interface => {
+                    audio.control.midi_begin_with_interface(target, punch)
+                }
                 (None, None, None) => match punch {
                     Some(start) => audio.control.midi_begin_after_count(target, start),
                     None => audio.control.midi_begin(target),

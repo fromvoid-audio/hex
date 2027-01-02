@@ -81,6 +81,10 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     cell_start: Option<u64>,
 }
 impl Recorder {
+    pub(super) fn paired_take_id(&self, track: hex_project::TrackId) -> Option<u64> {
+        (self.paired_audio == Some(track) && self.mode == Mode::Capturing).then_some(self.serial)
+    }
+
     pub(super) fn remaining_console_notes(&self) -> u64 {
         hex_audio::midi_recording::MAX_TAKE_NOTES.saturating_sub(self.console_onsets)
     }
