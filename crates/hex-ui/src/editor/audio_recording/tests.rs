@@ -2241,6 +2241,12 @@ fn exercise_recorded_slots(cx: &mut TestAppContext, alternate: bool) {
                 v.refresh_cell_feedback();
                 assert!(v.cell_feedback(track, scenes[2]).is_none());
                 assert!(v.error.is_none());
+                v.toggle_cell_recording(track, scenes[2]);
+                assert!(v.recording.audio.next_cell.as_ref().unwrap().1.pending());
+                v.trigger_console_action(hex_project::ConsolePadAction::CancelQueued);
+                assert!(v.recording.audio.next_cell.is_none());
+                assert_eq!(v.active_recording_cell(), Some((track, scene)));
+                assert!(v.error.is_none(), "{:?}", v.error);
             }
             if i == 1 && alternate {
                 v.toggle_cell_recording(wrong, scenes[8]);
