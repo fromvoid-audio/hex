@@ -221,14 +221,27 @@ impl EditorView {
     /// outstanding grid action may be withdrawn, never the take itself.
     pub(in crate::editor) fn cancel_cell_start_on(&mut self, track: TrackId) -> bool {
         let track = self.scene_leader(track);
-        if self
-            .active_recording_cell()
-            .is_some_and(|(id, _)| id == track)
+        let Some((owner, scene)) = self.active_recording_cell() else {
+            return false;
+        };
+        // A previous cell can still own its temporary loop during a new
+        // count. Only a punch for this destination can protect a running take.
+        let punched = self
+            .audio
+            .as_ref()
+            .and_then(|a| a.control.console_capacity())
+            .is_some_and(|room| {
+                room.confirmed_cells > 0
+                    && room.current.is_some_and(|cell| {
+                        cell.track == owner.value() && cell.scene == scene.value()
+                    })
+            });
+        if owner == track
             && self
                 .session_grid
                 .cell_recording
                 .is_none_or(|take| take.step.reservation().is_none())
-            && (!self.cell_take_runs() || self.cell_take_prepares())
+            && (!self.cell_take_runs() || self.cell_take_prepares() && !punched)
         {
             self.cancel_cell_recording();
             return true;

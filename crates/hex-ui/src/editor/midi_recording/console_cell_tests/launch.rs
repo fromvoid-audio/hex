@@ -3,6 +3,8 @@ use super::*;
 use crate::editor::worker_ui_fixture::{WorkerUiFixture, open_with_section_support};
 use hex_project::{SceneId, TrackId};
 
+mod count;
+
 struct Console {
     fixture: WorkerUiFixture,
     visual: VisualTestContext,
