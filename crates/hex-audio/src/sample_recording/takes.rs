@@ -90,6 +90,15 @@ pub struct TakeWriteJob {
 }
 
 impl TakeWriteJob {
+    /// A synthetic output can run seconds of device time before the file
+    /// worker has even run. Only the test driver waits for this transition.
+    #[cfg(feature = "worker-test-support")]
+    pub fn waiting_for_sink(&self) -> bool {
+        self.stop.as_ref().is_some_and(|(state, _)| {
+            state.load(std::sync::atomic::Ordering::Acquire) == super::PENDING
+        })
+    }
+
     /// The last file written is also the first row in the recorder's take list.
     pub fn preview_source(&self) -> Option<Source> {
         self.preview_source

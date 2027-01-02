@@ -37,6 +37,13 @@ pub(super) struct RoutedTake {
     invalidated: bool,
 }
 
+#[cfg(all(test, feature = "ui-test-support"))]
+impl super::Recorder {
+    pub(in crate::editor) fn waiting_for_routed_writer(&self) -> bool {
+        matches!(&self.stage, Stage::Routed(take) if take.job.waiting_for_sink())
+    }
+}
+
 impl RoutedTake {
     pub(super) fn running(&self) -> bool {
         self.started && !self.stopping && !self.invalidated
