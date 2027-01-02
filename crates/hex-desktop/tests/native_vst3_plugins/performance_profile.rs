@@ -372,7 +372,9 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
             late_deliveries += usize::from(start_lateness + elapsed > budget);
             max_start_lateness = max_start_lateness.max(start_lateness);
         }
-        if minimum_callback_spacing && (start_lateness >= budget || elapsed > budget) {
+        if minimum_callback_spacing
+            && (start_lateness >= budget || start_lateness + elapsed > budget)
+        {
             late_callbacks.push((index, start_lateness, elapsed));
         }
         assert!(
