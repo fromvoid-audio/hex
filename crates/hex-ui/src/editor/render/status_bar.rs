@@ -381,6 +381,18 @@ impl EditorView {
                 );
             }
         }
+        if let Some((label, detail)) = self.interrupted_take_status() {
+            bar = bar.child(
+                status_badge(
+                    "incomplete-audio-take",
+                    active_theme.color(theme::PaletteRole::Warning),
+                    label,
+                    detail,
+                )
+                .cursor_pointer()
+                .on_click(cx.listener(|view, _, _, cx| view.save_interrupted_take(cx))),
+            );
+        }
         if let Some((label, actionable)) = self.automation_recovery_status() {
             bar = bar.child(
                 div()
